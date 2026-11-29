@@ -36,15 +36,18 @@ export const preset = key => {
 };
 export const demo = p => ['clay','glass','sketch'].includes(p.id);
 let sequence = 0;
-export function svg(name,p,variant=0){
+// Eight identical rounded teeth around (12, 12), with a concentric cutout.
+const homeGear = 'M9.72 5.40Q9.95 5.31 10.00 4.82L10.16 3.25Q10.21 2.77 10.89 2.77L13.11 2.77Q13.79 2.77 13.84 3.25L14.00 4.82Q14.05 5.31 14.28 5.40L15.05 5.72Q15.29 5.82 15.66 5.51L16.88 4.51Q17.26 4.21 17.74 4.69L19.31 6.26Q19.79 6.74 19.49 7.12L18.49 8.34Q18.18 8.71 18.28 8.95L18.60 9.72Q18.69 9.95 19.18 10.00L20.75 10.16Q21.23 10.21 21.23 10.89L21.23 13.11Q21.23 13.79 20.75 13.84L19.18 14.00Q18.69 14.05 18.60 14.28L18.28 15.05Q18.18 15.29 18.49 15.66L19.49 16.88Q19.79 17.26 19.31 17.74L17.74 19.31Q17.26 19.79 16.88 19.49L15.66 18.49Q15.29 18.18 15.05 18.28L14.28 18.60Q14.05 18.69 14.00 19.18L13.84 20.75Q13.79 21.23 13.11 21.23L10.89 21.23Q10.21 21.23 10.16 20.75L10.00 19.18Q9.95 18.69 9.72 18.60L8.95 18.28Q8.71 18.18 8.34 18.49L7.12 19.49Q6.74 19.79 6.26 19.31L4.69 17.74Q4.21 17.26 4.51 16.88L5.51 15.66Q5.82 15.29 5.72 15.05L5.40 14.28Q5.31 14.05 4.82 14.00L3.25 13.84Q2.77 13.79 2.77 13.11L2.77 10.89Q2.77 10.21 3.25 10.16L4.82 10.00Q5.31 9.95 5.40 9.72L5.72 8.95Q5.82 8.71 5.51 8.34L4.51 7.12Q4.21 6.74 4.69 6.26L6.26 4.69Q6.74 4.21 7.12 4.51L8.34 5.51Q8.71 5.82 8.95 5.72Z M15.3 12a3.3 3.3 0 1 0-6.6 0 3.3 3.3 0 1 0 6.6 0Z';
+export function svg(name,p,variant=0,{homeArtwork=false}={}){
  const id='ink'+sequence++;
  const order=Object.keys(shapes);
  const index=order.indexOf(name);
  const kind=Math.abs(variant)%3;
- const path=(kind!==0&&alternates[name])||shapes[name]||shapes.Folder;
+ const featuredGear=homeArtwork&&name==='Settings'&&p.id==='pop';
+ const path=featuredGear?homeGear:(kind!==0&&alternates[name])||shapes[name]||shapes.Folder;
  const linear=p.id==='round'||p.id==='sketch';
  const fill=!linear&& !['Search','Cart'].includes(name) ? (p.id==='duo'?p.accent:['gradient','clay','glass'].includes(p.id)?'url(#'+id+')':p.color):'none';
- const stroke=linear||fill==='none'||p.id==='duo'||p.id==='pop'?p.color:fill;
+ const stroke=featuredGear?'none':linear||fill==='none'||p.id==='duo'||p.id==='pop'?p.color:fill;
  const joint=p.corner==='round'&&p.id!=='pixel'?'round':'miter';
  const transform='translate(12 12) scale('+p.scale+' '+(kind===2?p.scale*.88:p.scale)+') translate(-12 -12)';
  const back=p.id==='pop'?'<rect x="2" y="2" width="20" height="20" rx="5" fill="'+p.accent+'"/>' : '';
