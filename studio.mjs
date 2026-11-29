@@ -26,6 +26,7 @@ const route=()=>location.hash.slice(1)||'home';
 const go=name=>{location.hash=name;};
 const iconProfile=icon=>icon.profile||profile();
 const glyph=(name,p,v=0)=>svg(name,p,v);
+const homeGlyph=(name,p)=>svg(name,p,0,{homeArtwork:true});
 const mark='<span class="mark" aria-hidden="true">✳</span>';
 function render(){
  const page=route(); const changed=!app.classList.contains('page-'+page);
@@ -38,7 +39,7 @@ function render(){
 }
 function home(){
  const p=preset(homeStyle);
- return '<section class="hero"><div class="hero-grid" aria-hidden="true"></div><div class="hero-title"><p class="eyebrow"><span></span> 原创图标创作工作室</p><h1><span>一种风格，</span><span><em>无限图标。</em></span></h1><p class="subtitle">上传你的原创设计，让 AI 延续你的视觉语言，打造统一的图标系统。</p><a class="primary" href="#studio">开始创作</a></div><div class="artwork" aria-label="六种图标语义">'+featured.map((name,i)=>'<div class="art art-'+i+'" style="--i:'+i+'"><div class="art-tile" data-art="'+name+'">'+glyph(name,p)+'</div><span>'+nameLabel(name)+'</span></div>').join('')+'</div><div class="style-strip"><span class="style-label">风格切换</span><div class="chips">'+styles.map(([id,label])=>action('home-style',label,data(id),'chip '+(homeStyle===id?'on':''))).join('')+'</div><span id="home-demo">'+(demo(p)?'示例材质':'')+'</span></div></section><section class="home-next"><p class="eyebrow">风格展览</p><h2>同一种语义，<br>不同的视觉语言。</h2><div class="gallery">'+styles.slice(0,4).map(card).join('')+'</div></section>';
+ return '<section class="hero"><div class="hero-grid" aria-hidden="true"></div><div class="hero-title"><p class="eyebrow"><span></span> 原创图标创作工作室</p><h1><span>一种风格，</span><span><em>无限图标。</em></span></h1><p class="subtitle">上传你的原创设计，让 AI 延续你的视觉语言，打造统一的图标系统。</p><a class="primary" href="#studio">开始创作</a></div><div class="artwork" aria-label="六种图标语义">'+featured.map((name,i)=>'<div class="art art-'+i+'" style="--i:'+i+'"><div class="art-tile" data-art="'+name+'">'+homeGlyph(name,p)+'</div><span>'+nameLabel(name)+'</span></div>').join('')+'</div><div class="style-strip"><span class="style-label">风格切换</span><div class="chips">'+styles.map(([id,label])=>action('home-style',label,data(id),'chip '+(homeStyle===id?'on':''))).join('')+'</div><span id="home-demo">'+(demo(p)?'示例材质':'')+'</span></div></section><section class="home-next"><p class="eyebrow">风格展览</p><h2>同一种语义，<br>不同的视觉语言。</h2><div class="gallery">'+styles.slice(0,4).map(card).join('')+'</div></section>';
 }
 function card([id,label,name]){
  const p=preset(id);
@@ -130,7 +131,7 @@ document.addEventListener('click',e=>{
  switch(a){
  case 'home-style': {
   homeStyle=v;const target=preset(v);
-  document.querySelectorAll('[data-art]').forEach(tile=>{tile.innerHTML=glyph(tile.dataset.art,target);tile.firstChild.animate([{opacity:.25,transform:'scale(.88)'},{opacity:1,transform:'scale(1)'}],{duration:matchMedia('(prefers-reduced-motion: reduce)').matches?0:220});});
+  document.querySelectorAll('[data-art]').forEach(tile=>{tile.innerHTML=homeGlyph(tile.dataset.art,target);tile.firstChild.animate([{opacity:.25,transform:'scale(.88)'},{opacity:1,transform:'scale(1)'}],{duration:matchMedia('(prefers-reduced-motion: reduce)').matches?0:220});});
   document.querySelectorAll('[data-action="home-style"]').forEach(chip=>{chip.classList.toggle('on',chip.dataset.value===v);chip.setAttribute('aria-pressed',chip.dataset.value===v);});
   $('#home-demo').textContent=demo(target)?'示例材质':'';return;
  }
