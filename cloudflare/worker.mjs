@@ -1,4 +1,5 @@
 const FLUX='@cf/black-forest-labs/flux-2-klein-4b';
+const STYLE_SKILL_VERSION='extend-icon-series/2847393';
 const VISION='@cf/google/gemma-4-26b-a4b-it';
 const ZHIPU_VISION='glm-4.6v-flash';
 const DAY_LIMIT=8000, PERSON_LIMIT=18, PUBLIC_LIMIT=8;
@@ -114,17 +115,17 @@ export class Ledger {
   const images=target?[target,...refs]:refs;
   images.forEach((image,index)=>input.set('input_image_'+index,image,'reference-'+index+'.png'));
   const instruction=target?'Image 0 is the icon to edit. The other images are style references. Requested change: '+edit:'The input images are style references only. Create a new icon and do not copy their subjects.';
-  input.set('prompt','Create a single centered UI pictogram for “'+semantic+'”. '+instruction+' Preserve the reference set’s contour grammar, relative stroke width, line caps and joins, intentional breaks, fill placement, color hierarchy, visual weight, corner radii, and negative space. Treat this icon as part of the same production set. For dimensional references, match the camera angle, lighting direction, material finish, and shadow softness across subjects. For flat references, keep the lighting and depth flat. Follow reference imagery when a written trait is uncertain. Draw only the new subject on plain white, with matching optical margins. No text, labels, frame, or new effects absent from the references. Style observations: '+spec);
+  input.set('prompt','Create a single centered UI pictogram for “'+semantic+'”. '+instruction+' Preserve the reference set’s contour grammar, relative stroke width, line caps and joins, intentional breaks, fill placement, color hierarchy, visual weight, corner radii, and negative space. Treat this icon as part of the same production set. For dimensional references, match the camera angle, lighting direction, material finish, and shadow softness across subjects. For flat references, keep the lighting and depth flat. Follow reference imagery when a written trait is uncertain. Draw only the new subject on plain white, with matching optical margins. No text, labels, frame, or new effects absent from the references. Use the visual metaphor that makes the requested action or state recognizable. Preserve the optical footprint across compact and elongated subjects. Preserve negative gaps and simplify minor intersections when needed for legibility at UI sizes. Honor the fixed traits, allowed variations and exclusions in the confirmed brief. Keep the reference style when choosing where to place accent colors, texture, and lighting. Confirmed style brief: '+spec);
   input.set('width','512');input.set('height','512');
   const body=new Response(input);
   const result=await this.env.AI.run(FLUX,{multipart:{body:body.body,contentType:body.headers.get('Content-Type')}});
   if(typeof result?.image!=='string'||!result.image.length)throw new Error('Missing image');
   const prefix=result.image.startsWith('/9j/')?'jpeg':result.image.startsWith('iVBOR')?'png':result.image.startsWith('UklGR')?'webp':null;
   if(!prefix)throw new Error('Unexpected image format');
-  return {image:'data:image/'+prefix+';base64,'+result.image,model:FLUX,audit:{model:FLUX,width:512,height:512,prompt:input.get('prompt'),images:images.map((file,i)=>({field:'input_image_'+i,bytes:file.size,type:file.type}))}};
+  return {image:'data:image/'+prefix+';base64,'+result.image,model:FLUX,skillVersion:STYLE_SKILL_VERSION,audit:{model:FLUX,skillVersion:STYLE_SKILL_VERSION,width:512,height:512,prompt:input.get('prompt'),images:images.map((file,i)=>({field:'input_image_'+i,bytes:file.size,type:file.type}))}};
  }
  async understand(kind,images,spec){
-  const prompt=kind==='analyze'?'分析这些用户原创图标的实际共同风格。只用中文 JSON 对象，字段 name,color,shape,line,composition,material,distinct,prompt 均为字符串，palette 是 HEX 色号数组。color 写描边色、填充比例、主色与点缀色；line 写相对线宽、端点、转角、开闭轮廓和断线；shape 写圆角、造型语言及复杂度；composition 写视觉重量、留白与负空间；material 写阴影与材质。忽略文字、截图背景和白色画布。看不出的地方注明不确定。':'第一张是待评估生成结果，其余为参考。逐项比较描边、色彩、圆角、造型、填充方式、视觉尺寸与断线。输出中文 JSON，status 为建议复核或存在偏差，notes 为可观察的不同与具体重生成修正，不要给数值评分。已确认风格：'+spec;
+  const prompt=kind==='analyze'?'分析这些用户原创图标的实际共同风格。只用中文 JSON 对象，字段 name,color,shape,line,composition,material,distinct,prompt,keep,flex,avoid,conflicts 均为字符串，palette 是 HEX 色号数组。color 写描边色、填充比例、主色与点缀色；line 写相对线宽、端点、转角、开闭轮廓和断线；shape 写圆角、造型语言及复杂度；composition 写视觉重量、留白与负空间；material 写阴影与材质。keep 写至少两张图共享的必保留规则；单张时标为初步判断。flex 写随主体可变的特征，例如强调色位置；avoid 写会造成串风格的特征；conflicts 说明有无规律冲突，有冲突时指出参考图的序号和差异，并请用户选同一系列。材质型另写视角、光源方向、表面和阴影；手绘型补充笔触波动与纹理密度；实心型补充剪影和镂空。忽略文字、截图背景和白色画布。截图只能推断相对比例，看不出的地方注明不确定。':'第一张是待评估生成结果，其余为参考。逐项比较描边、色彩、圆角、造型、填充方式、视觉尺寸与断线，再比较光照、材质、视角或笔触这些与该系列相关的维度。指出最影响成套感的一项。输出中文 JSON，status 为建议复核或存在偏差，notes 为可观察的不同与具体重生成修正，不要给数值评分。已确认风格：'+spec;
   const useZhipu=kind==='analyze'&&Boolean(this.env.ZHIPU_API_KEY);
   const content=[{type:'text',text:prompt}];
   for(const image of images){
@@ -150,6 +151,6 @@ export class Ledger {
   const start=text.indexOf('{'),end=text.lastIndexOf('}');
   const parsed=JSON.parse(text.slice(start,end+1));
   if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Invalid analysis');
-  return kind==='analyze'?{inference:parsed,model:useZhipu?ZHIPU_VISION:VISION}:{status:parsed.status==='存在偏差'?'存在偏差':'建议复核',notes:String(parsed.notes||'请人工复核').slice(0,800)};
+  return kind==='analyze'?{inference:parsed,skillVersion:STYLE_SKILL_VERSION,model:useZhipu?ZHIPU_VISION:VISION}:{status:parsed.status==='存在偏差'?'存在偏差':'建议复核',notes:String(parsed.notes||'请人工复核').slice(0,800)};
  }
 }
