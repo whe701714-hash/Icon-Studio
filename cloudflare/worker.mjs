@@ -69,6 +69,7 @@ export class Ledger {
   const kind=path.split('/').at(-1);
   if(request.method!=='POST'||!['generate','analyze','evaluate'].includes(kind))return error('接口不存在',404);
   const length=Number(request.headers.get('Content-Length'));
+  if(kind==='generate')return error('AI 出图已停用',503);
   if(length>4600000)return error('上传体积过大',413);
   let form;
   try{form=await request.formData();}catch{return error('无法读取图片表单',400);}
