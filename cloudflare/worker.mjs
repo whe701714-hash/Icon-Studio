@@ -114,7 +114,7 @@ export class Ledger {
   const images=target?[target,...refs]:refs;
   images.forEach((image,index)=>input.set('input_image_'+index,image,'reference-'+index+'.png'));
   const instruction=target?'Image 0 is the icon to edit. The other images are style references. Requested change: '+edit:'The input images are style references only. Create a new icon and do not copy their subjects.';
-  input.set('prompt','Create a single centered UI pictogram for “'+semantic+'”. '+instruction+' Preserve the reference set’s contour grammar, relative stroke width, line caps and joins, intentional breaks, fill placement, color hierarchy, visual weight, corner radii, and negative space. Follow reference imagery when a written trait is uncertain. Draw only the new subject on plain white, with matching optical margins. No text, labels, frame, or new effects absent from the references. Style observations: '+spec);
+  input.set('prompt','Create a single centered UI pictogram for “'+semantic+'”. '+instruction+' Preserve the reference set’s contour grammar, relative stroke width, line caps and joins, intentional breaks, fill placement, color hierarchy, visual weight, corner radii, and negative space. Treat this icon as part of the same production set. For dimensional references, match the camera angle, lighting direction, material finish, and shadow softness across subjects. For flat references, keep the lighting and depth flat. Follow reference imagery when a written trait is uncertain. Draw only the new subject on plain white, with matching optical margins. No text, labels, frame, or new effects absent from the references. Style observations: '+spec);
   input.set('width','512');input.set('height','512');
   const body=new Response(input);
   const result=await this.env.AI.run(FLUX,{multipart:{body:body.body,contentType:body.headers.get('Content-Type')}});
@@ -153,4 +153,3 @@ export class Ledger {
   return kind==='analyze'?{inference:parsed,model:useZhipu?ZHIPU_VISION:VISION}:{status:parsed.status==='存在偏差'?'存在偏差':'建议复核',notes:String(parsed.notes||'请人工复核').slice(0,800)};
  }
 }
-
