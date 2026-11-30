@@ -15,7 +15,7 @@ if(database)await new Promise(resolve=>{
 const clean=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const imageMarkup=(ref,cls='')=>'<img class="'+cls+'" src="'+clean(ref.url)+'" alt="'+clean(ref.name)+'">';
 const btn=(name,label,value='',cls='secondary')=>'<button type="button" class="'+cls+'" data-original="'+name+'" data-value="'+clean(value)+'">'+label+'</button>';
-const fields={name:'风格名称',color:'色彩语言',shape:'造型语言',line:'线条语言',composition:'构图与比例',material:'材质与光影',distinct:'独特特征',prompt:'风格提示词',keep:'必须保留',flex:'允许变化',avoid:'禁止出现'};
+const fields={name:'风格名称',color:'色彩语言',shape:'造型语言',line:'线条语言',composition:'构图与比例',material:'材质与光影',distinct:'独特特征',prompt:'风格提示词',keep:'必须保留',flex:'允许变化',avoid:'禁止出现',conflicts:'参考差异'};
 let direct=true;
 let quota=null, pending=[], publicSitekey='', turnstileScript;
 const managedEndpoint=new URL('./ai-endpoint.json',import.meta.url);
@@ -151,7 +151,7 @@ function modelFields(data){
  const source=data.inference||{};
  const confirmed={};
  for(const name of Object.keys(fields))confirmed[name]=typeof source[name]==='string'?source[name].slice(0,1500):'';
- return {inferred:source,confirmed,palette:Array.isArray(source.palette)?source.palette.filter(value=>typeof value==='string'&&/^#[\da-f]{6}$/i.test(value)).slice(0,12):[],vision:data.model};
+ return {inferred:source,confirmed,palette:Array.isArray(source.palette)?source.palette.filter(value=>typeof value==='string'&&/^#[\da-f]{6}$/i.test(value)).slice(0,12):[],vision:data.model,skillVersion:data.skillVersion};
 }
 function profileView(){
  const draft=state.profile;
@@ -176,7 +176,7 @@ function outputView(){
    return '<div>'+(icon?imageMarkup({name:icon.semantic,url:icon.url},'scene-icon'):'<span>—</span>')+'<span>'+clean(icon?.semantic||semantic)+'</span></div>';
   }).join('')+'</div></div></div>';
  }
- return '<div class="orig-assets">'+pending.filter(item=>['等待','生成中'].includes(item.status)).map(item=>'<article class="orig-failed">'+clean(item.semantic)+' · '+item.status+'</article>').join('')+state.icons.map(icon=>'<article>'+btn('select',imageMarkup({name:icon.semantic,url:icon.showOriginal&&icon.original?icon.original:icon.url})+'<span>'+clean(icon.semantic)+'</span><small>'+clean(icon.review?.status||(icon.elapsedMs?'生成成功 · '+(icon.elapsedMs/1000).toFixed(2)+' 秒':'待检查'))+'</small>',icon.id,'orig-asset '+(icon.id===selected?'on':''))+'</article>').join('')+state.failures.map(f=>'<article class="orig-failed"><b>'+clean(f.semantic)+'</b><small>'+clean(f.error)+'</small>'+btn('retry','重试',f.id,'quiet')+'</article>').join('')+'</div>'+(!state.icons.length&&!state.failures.length?'<div class="orig-empty"><strong>让原创风格延伸到新的图标</strong><p>上传参考图后，输入语义即可生成。风格分析和锁定可选。</p></div>':'');
+ return '<div class="orig-assets">'+pending.filter(item=>['等待','生成中'].includes(item.status)).map(item=>'<article class="orig-failed">'+clean(item.semantic)+' · '+item.status+'</article>').join('')+state.icons.map(icon=>'<article>'+btn('select',imageMarkup({name:icon.semantic,url:icon.showOriginal&&icon.original?icon.original:icon.url})+'<span>'+clean(icon.semantic)+'</span><small>'+clean(icon.review?.status||(icon.elapsedMs?'生成成功 · '+(icon.elapsedMs/1000).toFixed(2)+' 秒':'待检查'))+'</small>',icon.id,'orig-asset '+(icon.id===selected?'on':''))+'</article>').join('')+state.failures.map(f=>'<article class="orig-failed"><b>'+clean(f.semantic)+'</b><small>'+clean(f.error)+'</small>'+btn('retry','重试',f.id,'quiet')+'</article>').join('')+'</div>'+(!state.icons.length&&!state.failures.length?'<div class="orig-empty"><strong>让原创风格延伸到新的图标</strong><p>上传同系列原创图标，分析并锁定规则，再输入需要补画的图标。</p></div>':'');
 }
 function inspection(){
  const icon=byId(selected);
@@ -223,8 +223,8 @@ async function batch(items,signal){
    state.failures=state.failures.filter(f=>f.id!==item.id&&f.id!==item.retryId);
    if(item.target){
     const icon=byId(item.target);
-    if(icon){icon.history=[...(icon.history||[]),{url:icon.url,original:icon.original,review:icon.review}].slice(-6);icon.url=result.image;icon.original=result.original;icon.showOriginal=false;icon.review=null;icon.model=result.model;icon.audit=result.audit;icon.submittedImages=result.submittedImages;}
-   }else state.icons.push({id:crypto.randomUUID(),semantic:item.semantic,snapshot:item.snapshot,url:result.image,original:result.original,model:result.model,transparent:item.transparent,elapsedMs:result.elapsedMs,audit:result.audit,submittedImages:result.submittedImages,history:[]});
+    if(icon){icon.history=[...(icon.history||[]),{url:icon.url,original:icon.original,review:icon.review}].slice(-6);icon.url=result.image;icon.original=result.original;icon.showOriginal=false;icon.review=null;icon.model=result.model;icon.skillVersion=result.skillVersion;icon.audit=result.audit;icon.submittedImages=result.submittedImages;}
+   }else state.icons.push({id:crypto.randomUUID(),semantic:item.semantic,snapshot:item.snapshot,url:result.image,original:result.original,model:result.model,skillVersion:result.skillVersion,transparent:item.transparent,elapsedMs:result.elapsedMs,audit:result.audit,submittedImages:result.submittedImages,history:[]});
    pending[index].status='成功';save();
   }catch(error){
    if(error.name==='AbortError')throw error;
@@ -413,10 +413,11 @@ document.addEventListener('click',event=>{
   semantics=simpleParse();message='已按标点拆分，请检查语义标签';break;
  case 'generate':{
   if(!effectiveRefs().length)return report('请先上传原创参考图');
-  const snapshot=state.locked||{id:crypto.randomUUID(),version:0,references:effectiveRefs(),confirmed:state.profile?.confirmed||{name:'原创参考',keep:'以实际参考图为准，保留配色、形状和线条语言'}};
+  if(!state.locked)return report('先分析参考图，再确认并锁定风格。');
+  const snapshot=state.locked;
   if(!semantics.length)semantics=simpleParse();
   const items=[...new Set(semantics.map(item=>item.trim()).filter(Boolean))];
-  if(!items.length)return report('至少需要一个有效语义');
+  if(!items.length)return report('请至少输入一个图标主体');
   if(items.length*variants>6)return report('每批最多生成六张，可减少语义或候选数量');
   const queue=items.flatMap(semantic=>Array.from({length:variants},()=>({id:crypto.randomUUID(),semantic,snapshot,transparent})));
   task('准备生成 '+queue.length+' 个图标',signal=>batch(queue,signal));return;
