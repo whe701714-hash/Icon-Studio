@@ -184,14 +184,16 @@ async function inspectBitmap(file, mime) {
       const i = (y * width + x) * 4;
       return pixels[i+3] >= 80 && (!background || distance([pixels[i],pixels[i+1],pixels[i+2]],background) >= 32);
     };
-    const bands = (length, occupied) => {
+    const bands = (length, occupied, gap=0) => {
       const spans = [];
       let start = -1;
       for (let n = 0; n <= length; n++) {
         if (n < length && occupied(n)) {
           if (start === -1) start = n;
         } else if (start !== -1) {
-          spans.push([start,n]);
+          const last=spans.at(-1);
+          if(last && start-last[1]<=gap) last[1]=n;
+          else spans.push([start,n]);
           start = -1;
         }
       }
@@ -200,13 +202,13 @@ async function inspectBitmap(file, mime) {
     const rows = bands(height, y => {
       for (let x = 0; x < width; x++) if (foreground(x,y)) return true;
       return false;
-    });
+    },Math.max(1,Math.round(height*.012)));
     const tallest = Math.max(0,...rows.map(([a,b]) => b-a));
     const grid = rows.filter(([top,bottom]) => bottom-top >= Math.max(12,tallest * .55)).flatMap(([top,bottom]) =>
       bands(width, x => {
         for (let y = top; y < bottom; y++) if (foreground(x,y)) return true;
         return false;
-      }).filter(([left,right]) => right-left >= (bottom-top)*.5 && right-left <= (bottom-top)*2)
+      },Math.max(1,Math.round(width*.01))).filter(([left,right]) => right-left >= (bottom-top)*.24 && right-left <= (bottom-top)*2)
         .map(([left,right]) => ({left,right,top,bottom})));
     const isSheet = grid.length >= 3;
     const regions = isSheet ? grid : [{left:0,right:width,top:0,bottom:height}];
@@ -251,7 +253,7 @@ async function inspectBitmap(file, mime) {
       const density=surfaceRuns.reduce((a,b)=>a+b,0)/box;
       kinds.push(broad>.34 ? (dark/box>.13 && dark/box<.38 ? 'hybrid':'solid') : density>.51 ? 'hybrid':'line');
       for (const [hue,count] of regionColors) {
-        if (count<Math.max(3,box*.025)) continue;
+        if (count<Math.max(3,box*.009)) continue;
         const prev=hues.get(hue)||{count:0,coverage:0};
         prev.count+=count;prev.coverage++;hues.set(hue,prev);
       }
@@ -270,13 +272,19 @@ async function inspectBitmap(file, mime) {
     const primary=(darkOutline&&ranked.find(item=>neutralDark(item.rgb)))||tones[0]||ranked[0];
     const accent=darkOutline ? ranked.find(item=>hueOf(item.rgb)) :
       tones.find(item=>distance(item.rgb,primary.rgb)>60 && item.count>=Math.max(3,primary.count*.025));
-    const highlights=hueRanks.slice(1).filter(([,v])=>v.coverage<regions.length*.6 && v.count>=ink*.025);
+    const highlights=hueRanks.slice(1).filter(([,v])=>v.count>=ink*.012 || v.coverage>=Math.max(2,regions.length*.5));
     const color = item => item && '#' + item.rgb.map(n => n.toString(16).padStart(2,'0')).join('');
     const brightness = ({rgb}) => .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];
     const eligible = tones.filter(item=>item.count>=Math.max(4,primary.count*.05));
     const dark = eligible.filter(item=>brightness(item)<brightness(primary)-18).sort((a,b)=>brightness(a)-brightness(b))[0];
     const light = eligible.filter(item=>brightness(item)>brightness(primary)+24).sort((a,b)=>brightness(b)-brightness(a))[0];
-    const emphasis = highlights.map(([hue,stats])=>({hue,coverage:stats.coverage,color:color(ranked.find(item=>hueOf(item.rgb)===hue))}));
+    const emphasis=highlights.map(([hue,stats])=>{
+      const match=ranked.find(item=>hueOf(item.rgb)===hue);
+      const [r,g,b]=match.rgb;
+      const label=(hue==='橙'||hue==='黄')&&r>=215&&g>=150&&g-b>=30?'暖黄':hue;
+      return {hue,label,coverage:stats.coverage,color:color(match),shared:regions.length>=3&&stats.coverage>=Math.ceil(regions.length*.6)};
+    });
+    const sharedAccent=emphasis.find(item=>item.shared);
     let white = 0;
     for(const {left,right,top,bottom} of regions){
       let inside=0;
@@ -295,7 +303,7 @@ async function inspectBitmap(file, mime) {
       }
       if(inside>=Math.max(3,(right-left)*(bottom-top)*.012)) white++;
     }
-    const roles = {dark:color(dark),light:color(light),white,emphasis};
+    const roles = {dark:color(dark),light:color(light),white,emphasis,sharedAccent:sharedAccent?.color};
     const patches = isSheet ? regions.slice(0,32).map(region=>{
       const patch=reconstructRegion(region,pixels,width,foreground,sharedHue,emphasis,primary.rgb);
       const crop=document.createElement('canvas');
@@ -444,7 +452,7 @@ function applyReferences(items, failures = []) {
   const notes=[kind?'识别为'+labels[kind]+'图标。':'轮廓类型待确认。'];
   for(const item of items){
     if(item.sampleCount>1 && item.sharedCount>=item.sampleCount*.6) notes.push(item.sharedHue+'色系为共用色（'+item.sharedCount+'/'+item.sampleCount+' 枚）。');
-    for(const [hue,stats] of item.highlights||[]) notes.push(hue+'色为局部强调色（'+stats.coverage+'/'+item.sampleCount+' 枚）。');
+    for(const accent of item.roles?.emphasis||[]) notes.push(accent.label+(accent.shared?'为共用点缀色':'为局部强调色')+'（'+accent.coverage+'/'+item.sampleCount+' 枚）。');
   }
   const sheets = items.filter(item => item.sampleCount > 1);
   if (sheets.length) notes.push('截图中识别到 ' + sheets.reduce((total,item) => total + item.sampleCount,0) + ' 个图标区域，已排除分离的文字标签。');
@@ -456,7 +464,7 @@ function applyReferences(items, failures = []) {
     const entries = [
       ['主体色',el('primary').value], ['暗部色',referenceRoles.dark],
       ['浅色层',referenceRoles.light], ['疑似反白细节',referenceRoles.white ? '#ffffff' : null],
-      ...referenceRoles.emphasis.map(item=>['局部'+item.hue+'色',item.color])
+      ...referenceRoles.emphasis.map(item=>[(item.shared?'共用':'局部')+item.label+'点缀',item.color])
     ];
     for(const [label,color] of entries){
       if(!color) continue;
@@ -575,7 +583,16 @@ function draw(icon, mode, options) {
   host.append(root);
   document.body.append(host);
   let box;
-  try { box = group.getBBox(); } finally { host.remove(); }
+  try {
+    box = group.getBBox();
+    if(mode!=='line' && roles?.sharedAccent && group.children.length>1){
+      const parts=[...group.children].slice(1).filter(path=>{
+        const part=path.getBBox();
+        return part.width*part.height>box.width*box.height*.025 && part.width*part.height<box.width*box.height*.36;
+      });
+      parts.at(-1)?.setAttribute('fill',roles.sharedAccent);
+    }
+  } finally { host.remove(); }
   const margin = icon.frame ? size*.19 : padding;
   const available = size - 2 * margin - (mode === 'duotone' ? 0 : weight);
   if (available <= 0 || !Math.max(box.width, box.height)) throw new Error('画板太小，请减小留白或线宽。');
@@ -619,7 +636,7 @@ function render() {
     svg = draw(icon, el('mode').value, settings());
     for (const size of [16, 20, 24, 48]) {
       const figure = document.createElement('figure');
-      for (const ref of references.slice(0, 3)) figure.append(image(ref.markup, size, ref.name));
+      for (const ref of references.slice(0, 3)) figure.append(image(ref.patches?.[0]?.original || ref.markup, size, ref.name));
       figure.append(image(svg, size, '新图标'));
       const caption = document.createElement('figcaption');
       caption.textContent = size + ' px';
