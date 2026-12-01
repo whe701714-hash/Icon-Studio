@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
+<title>Icon Studio · 图标工作台</title>
+<link rel="stylesheet" href="./studio.css">
+<header><span class="brand"><b>✳</b> Icon Studio</span><a href="https://github.com/whe701714-hash/Icon-Studio">GitHub</a></header>
+<main>
+<section class="intro"><h1>给你的图标集，<br>补画下一枚。</h1><p>上传同一套图标作为参考，确认风格，再输入你要表达的功能。</p></section>
+<div class="workspace">
+<section class="panel">
+<h2>参考与风格</h2>
+<label class="drop" id="drop"><span>＋</span><strong>选择或拖入 SVG</strong><small>建议使用 3–6 枚同套图标</small><input id="files" type="file" accept=".svg,image/svg+xml" multiple></label>
+<p id="analysis" role="status">可上传参考，或先载入示例体验。</p>
+<button id="samples" class="secondary" type="button">载入示例</button>
+<div id="refs" class="tiles"></div>
+<form id="style" class="grid">
+<label>轮廓<select id="mode"><option value="line">线性</option><option value="duotone">双色面性</option></select></label>
+<label>画板<input id="size" type="number" value="24" min="12" max="128" required></label>
+<label class="line-control">线宽<input id="weight" type="number" value="2" min=".5" max="12" step=".1" required></label>
+<label>留白<input id="padding" type="number" value="2" min="0" max="24" step=".1" required></label>
+<label class="line-control">端点<select id="cap"><option value="round">圆形</option><option value="butt">平直</option><option value="square">方形</option></select></label>
+<label class="line-control">转角<select id="join"><option value="round">圆角</option><option value="miter">尖角</option><option value="bevel">截角</option></select></label>
+<label>主色<input id="primary" type="color" value="#252642"></label>
+<label class="tone-control" hidden>辅色<input id="accent" type="color" value="#bcb5ff"></label>
+</form>
+</section>
+<section class="panel">
+<h2>新图标</h2>
+<form id="request">
+<label>图标名称<input id="name" required maxlength="80" placeholder="例如 归档"></label>
+<label>动作或用途 <small>可选</small><textarea id="purpose" maxlength="240" placeholder="例如 将记录移出当前列表并保留"></textarea></label>
+<button class="primary">生成图标</button>
+</form>
+<p id="result" role="status">生成的 SVG 将显示在这里。</p>
+<div id="candidates" class="tiles"></div>
+<div id="preview" class="preview"><span>等待生成</span></div>
+<div class="toolbar"><button class="secondary" id="theme" aria-pressed="false">深色背景</button><button class="secondary" id="download" disabled>下载 SVG</button></div>
+</section>
+</div>
+</main>
+<footer>图标几何来自 <a href="https://github.com/kubai087/kubai-icons">Kubai Icons</a> · <a href="./KUBAI-LICENSE.txt">MIT 许可</a></footer>
+<script type="module" src="./studio.js"></script>
+</html>

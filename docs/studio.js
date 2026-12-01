@@ -1,0 +1,320 @@
+const el = id => document.getElementById(id);
+const ns = 'http://www.w3.org/2000/svg';
+const style = el('style');
+const catalogs = new Map();
+const aliases = {
+  归档: 'archive', 删除: 'trash', 筛选: 'filter', 过滤: 'filter',
+  通知: 'bell', 提醒: 'bell', 收藏: 'star', 喜欢: 'heart',
+  文件夹: 'folder', 搜索: 'search', 新建: 'plus', 上传: 'upload',
+  下载: 'download', 导出: 'download', 设置: 'settings', 编辑: 'pencil',
+  返回: 'arrow-left', 保存: 'save', 分享: 'share', 邮件: 'mail',
+  锁定: 'lock', 日历: 'calendar', 相机: 'camera', 帮助: 'circle-help'
+};
+let references = [];
+let choices = [];
+let selected = 0;
+let svg = '';
+let exportName = 'icon';
+let requestVersion = 0;
+
+function svgUrl(markup) {
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
+}
+
+function image(markup, size, label) {
+  const node = new Image(size, size);
+  node.alt = label;
+  node.src = svgUrl(markup);
+  return node;
+}
+
+function value(node, key, fallback) {
+  for (let current = node; current?.nodeType === 1; current = current.parentNode) {
+    const css = current.getAttribute('style')?.split(';').map(x => x.split(':').map(y => y.trim()));
+    const inline = css?.find(([name]) => name === key)?.[1];
+    if (inline) return inline;
+    if (current.hasAttribute(key)) return current.getAttribute(key);
+  }
+  return fallback;
+}
+
+function most(values) {
+  const counts = new Map();
+  for (const item of values) counts.set(item, (counts.get(item) || 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+}
+
+function hex(color) {
+  if (color === 'currentColor') return '#252642';
+  if (!CSS.supports('color', color) || /^(inherit|initial|unset|revert|transparent)$/i.test(color)) return null;
+  const context = document.createElement('canvas').getContext('2d');
+  context.fillStyle = '#252642';
+  context.fillStyle = color;
+  return /^#[0-9a-f]{6}$/i.test(context.fillStyle) ? context.fillStyle : null;
+}
+
+async function inspect(markup, name) {
+  const root = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement;
+  if (root.localName !== 'svg' || root.namespaceURI !== ns) throw new Error(name + ' 不是有效的 SVG。');
+  const viewBox = root.getAttribute('viewBox')?.trim().split(/[ ,]+/).map(Number);
+  const size = viewBox?.[2] && viewBox?.[3] ? Math.max(viewBox[2], viewBox[3]) : Number.parseFloat(root.getAttribute('width')) || 24;
+  const shapes = [...root.querySelectorAll('path,rect,circle,ellipse,line,polygon,polyline')].filter(node => !node.closest('defs,clipPath,mask,pattern,symbol'));
+  const stroked = shapes.filter(node => value(node, 'stroke', 'none') !== 'none');
+  const linear = stroked.length > 0 && stroked.length >= shapes.length / 2;
+  const colors = (linear ? stroked : shapes).map(node => hex(value(node, linear ? 'stroke' : 'fill', '#000000'))).filter(Boolean);
+  const primary = most(colors);
+  const img = image(markup, 128, name);
+  await img.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const context = canvas.getContext('2d');
+  context.drawImage(img, 0, 0, 128, 128);
+  const pixels = context.getImageData(0, 0, 128, 128).data;
+  let left = 128, top = 128, right = -1, bottom = -1;
+  for (let y = 0; y < 128; y++) {
+    for (let x = 0; x < 128; x++) {
+      if (pixels[(y * 128 + x) * 4 + 3] < 32) continue;
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  return {
+    markup, name, size, linear, primary,
+    accent: most(colors.filter(color => color !== primary)),
+    complex: Boolean(root.querySelector('linearGradient,radialGradient,pattern,filter,image,style,use')) || new Set(colors).size > 2,
+    padding: right < 0 ? null : Math.max(0, (128 - Math.max(right - left + 1, bottom - top + 1)) * size / 256),
+    weight: most(stroked.map(node => Number.parseFloat(value(node, 'stroke-width', '1'))).filter(Number.isFinite)),
+    cap: most(stroked.map(node => value(node, 'stroke-linecap', 'butt'))),
+    join: most(stroked.map(node => value(node, 'stroke-linejoin', 'miter')))
+  };
+}
+
+function setNumber(id, number) {
+  const input = el(id);
+  if (number == null || !Number.isFinite(number)) return;
+  input.value = Math.max(+input.min, Math.min(+input.max, Math.round(number * 10) / 10));
+}
+
+function syncMode() {
+  const linear = el('mode').value === 'line';
+  document.querySelectorAll('.line-control').forEach(node => {
+    node.hidden = !linear;
+    node.querySelector('input,select').disabled = !linear;
+  });
+  document.querySelector('.tone-control').hidden = linear;
+}
+
+function applyReferences(items, failures = []) {
+  references = items;
+  el('refs').replaceChildren(...items.map(({markup, name}) => {
+    const tile = document.createElement('span');
+    tile.className = 'tile';
+    tile.title = name;
+    tile.append(image(markup, 24, name));
+    return tile;
+  }));
+  if (!items.length) {
+    el('analysis').textContent = failures.join(' ') || '请选择 SVG 文件。';
+    render();
+    return;
+  }
+  const linear = most(items.map(item => item.linear));
+  const family = items.filter(item => item.linear === linear);
+  const size = most(family.map(item => item.size));
+  const previousMode = el('mode').value;
+  el('mode').value = linear ? 'line' : 'duotone';
+  setNumber('size', Math.round(size));
+  setNumber('padding', most(family.map(item => item.padding == null ? null : Math.round(item.padding / item.size * size * 2) / 2).filter(x => x !== null)));
+  setNumber('weight', most(family.map(item => item.weight / item.size * size).filter(Number.isFinite)));
+  for (const key of ['cap', 'join', 'primary', 'accent']) {
+    const v = most(family.map(item => item[key]).filter(Boolean));
+    if (v && (el(key).type === 'color' || [...el(key).options].some(option => option.value === v))) el(key).value = v;
+  }
+  const notes = [items.length + ' 枚参考已分析，留白为渲染估算。'];
+  if (family.length !== items.length || new Set(family.map(x => x.weight)).size > 1 || new Set(family.map(x => x.primary)).size > 1) notes.push('样本存在风格差异，请确认下方规格。');
+  if (items.some(x => x.complex) || (!linear && family.every(x => !x.accent))) notes.push('复杂效果或单色填充将以当前生成规格近似。');
+  el('analysis').textContent = [...notes, ...failures].join(' ');
+  syncMode();
+  if (previousMode !== el('mode').value && el('name').value.trim()) generate();
+  else render();
+}
+
+async function upload(files) {
+  const version = ++requestVersion;
+  el('analysis').textContent = '正在分析参考图标…';
+  const results = await Promise.allSettled([...files].slice(0, 12).map(async file => {
+    if (!/\.svg$/i.test(file.name) || file.size > 1024 * 1024) throw new Error(file.name + ' 须为 1 MB 以内的 SVG。');
+    try { return await inspect(await file.text(), file.name); }
+    catch { throw new Error(file.name + ' 无法读取。'); }
+  }));
+  if (version !== requestVersion) return;
+  const failures = results.filter(x => x.status === 'rejected').map(x => x.reason.message);
+  if (files.length > 12) failures.push('已分析前 12 个文件。');
+  applyReferences(results.filter(x => x.status === 'fulfilled').map(x => x.value), failures);
+}
+
+function catalog(mode) {
+  if (!catalogs.has(mode)) {
+    catalogs.set(mode, fetch('./' + mode + '.json.gz').then(response => {
+      if (!response.ok) throw new Error('图库加载失败，请重试。');
+      return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json();
+    }).catch(error => { catalogs.delete(mode); throw error; }));
+  }
+  return catalogs.get(mode);
+}
+
+function draw(icon, mode, options) {
+  const {size, weight, padding, cap, join, primary, accent} = options;
+  const base = mode === 'line' ? 24 : 16;
+  const paths = mode === 'line'
+    ? (icon.w[weight * base / size] || icon.w['2'] || Object.values(icon.w).find(Boolean)).map(d => ({d}))
+    : icon.layers;
+  const root = document.createElementNS(ns, 'svg');
+  root.setAttribute('xmlns', ns);
+  root.setAttribute('viewBox', '0 0 ' + size + ' ' + size);
+  const group = document.createElementNS(ns, 'g');
+  root.append(group);
+  for (const {d, tone} of paths) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('fill', mode === 'line' ? 'none' : tone === 'b' ? accent : primary);
+    path.setAttribute('fill-rule', 'evenodd');
+    group.append(path);
+  }
+  const host = document.createElement('div');
+  host.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none';
+  host.append(root);
+  document.body.append(host);
+  let box;
+  try { box = group.getBBox(); } finally { host.remove(); }
+  const available = size - 2 * padding - (mode === 'line' ? weight : 0);
+  if (available <= 0 || !Math.max(box.width, box.height)) throw new Error('画板太小，请减小留白或线宽。');
+  const scale = available / Math.max(box.width, box.height);
+  group.setAttribute('transform', 'translate(' + size / 2 + ' ' + size / 2 + ') scale(' + scale + ') translate(' + (-box.x - box.width / 2) + ' ' + (-box.y - box.height / 2) + ')');
+  if (mode === 'line') {
+    group.setAttribute('stroke', primary);
+    group.setAttribute('stroke-width', weight / scale);
+    group.setAttribute('stroke-linecap', cap);
+    group.setAttribute('stroke-linejoin', join);
+  }
+  return new XMLSerializer().serializeToString(root);
+}
+
+function settings() {
+  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value};
+}
+
+function render() {
+  const preview = el('preview');
+  svg = '';
+  el('download').disabled = true;
+  preview.replaceChildren();
+  const icon = choices[selected];
+  if (!icon) { preview.textContent = '等待生成'; return; }
+  if (!style.checkValidity()) { preview.textContent = '请检查风格参数。'; return; }
+  try {
+    svg = draw(icon, el('mode').value, settings());
+    for (const size of [16, 20, 24, 48]) {
+      const figure = document.createElement('figure');
+      for (const ref of references.slice(0, 3)) figure.append(image(ref.markup, size, ref.name));
+      figure.append(image(svg, size, '新图标'));
+      const caption = document.createElement('figcaption');
+      caption.textContent = size + ' px';
+      figure.append(caption);
+      preview.append(figure);
+    }
+    el('download').disabled = false;
+  } catch (error) { preview.textContent = error.message; }
+}
+
+function rank(data, name, purpose) {
+  const norm = x => String(x || '').toLowerCase().trim().replace(/[ _]+/g, '-');
+  const query = norm(name);
+  const target = aliases[query] || query;
+  const context = norm(purpose);
+  const contextual = Object.entries(aliases).filter(([zh]) => context.includes(zh)).map(([, en]) => en);
+  return data.map(icon => {
+    const words = [icon.name, icon.zh, ...(icon.tags || [])].map(norm).filter(Boolean);
+    const score = Math.max(0, ...words.map(word => word === query || word === target ? 100 :
+      word.startsWith(target + '-') || word.endsWith('-' + target) ? 65 :
+      query.length > 1 && word.includes(query) ? 50 :
+      contextual.includes(word) || (word.length >= 3 && context.split(/[-,，。/]+/).includes(word)) ? 25 : 0));
+    return {icon, score};
+  }).filter(item => item.score > 0).sort((a, b) => b.score - a.score).slice(0, 6).map(item => item.icon);
+}
+
+let generation = 0;
+async function generate() {
+  const current = ++generation;
+  choices = [];
+  selected = 0;
+  el('candidates').replaceChildren();
+  const name = el('name').value.trim();
+  render();
+  if (!name) { el('result').textContent = '请输入图标名称。'; return; }
+  if (!style.reportValidity()) return;
+  const mode = el('mode').value;
+  el('result').textContent = '正在匹配图标结构…';
+  try {
+    const data = await catalog(mode);
+    if (current !== generation) return;
+    choices = rank(data.filter(icon => mode === 'line' ? Object.values(icon.w || {}).some(x => x?.length) : icon.layers?.length), name, el('purpose').value);
+    exportName = name;
+    el('result').textContent = choices.length ? '请选择构形。预览中每列最后一枚为生成结果。' : '未找到接近的构形，请尝试更常见的功能名称或英文关键词。';
+    el('candidates').replaceChildren(...choices.map((icon, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tile';
+      button.textContent = icon.zh || icon.name;
+      button.setAttribute('aria-pressed', String(index === 0));
+      button.onclick = () => {
+        selected = index;
+        for (const [i, child] of [...el('candidates').children].entries()) child.setAttribute('aria-pressed', String(i === index));
+        render();
+      };
+      return button;
+    }));
+    render();
+  } catch (error) {
+    if (current === generation) el('result').textContent = error.message;
+  }
+}
+
+el('files').onchange = event => { upload(event.target.files); event.target.value = ''; };
+el('drop').ondragover = event => event.preventDefault();
+el('drop').ondrop = event => { event.preventDefault(); upload(event.dataTransfer.files); };
+el('samples').onclick = async () => {
+  const version = ++requestVersion;
+  try {
+    const data = await catalog('line');
+    const samples = await Promise.all(['search','folder','bell'].map(key =>
+      inspect(draw(data.find(icon => icon.name === key), 'line', {size:24, weight:2, padding:2, cap:'round', join:'round', primary:'#252642'}), key)));
+    if (version === requestVersion) applyReferences(samples);
+  } catch (error) { if (version === requestVersion) el('analysis').textContent = error.message; }
+};
+style.oninput = event => {
+  syncMode();
+  if (event.target === el('mode')) {
+    ++generation;
+    choices = [];
+    el('candidates').replaceChildren();
+    if (el('name').value.trim()) { generate(); return; }
+  }
+  render();
+};
+el('request').onsubmit = event => { event.preventDefault(); generate(); };
+el('theme').onclick = () => {
+  const dark = el('preview').classList.toggle('dark');
+  el('theme').setAttribute('aria-pressed', String(dark));
+  el('theme').textContent = dark ? '浅色背景' : '深色背景';
+};
+el('download').onclick = () => {
+  if (!svg) return;
+  const link = document.createElement('a');
+  link.href = svgUrl(svg);
+  link.download = exportName.replace(/[<>:"/\\|?*]/g, '_') + '.svg';
+  link.click();
+};
+syncMode();
