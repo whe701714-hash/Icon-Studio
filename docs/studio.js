@@ -126,11 +126,14 @@ async function inspect(markup, name) {
       bottom = Math.max(bottom, y);
     }
   }
+  const pixelIsInk=(x,y)=>pixels[(y*128+x)*4+3]>=80;
+  const bounds=right>=left?[{left,right:right+1,top,bottom:bottom+1}]:[];
+  const raster=rasterPalette(bounds,pixels,128,pixelIsInk);
+  const structure=linear?lineColorRoles(bounds,pixels,128,pixelIsInk,raster):null;
   return {
-    markup, name, size, linear, kind, primary, paletteInfo,
-    roles:singleIconAccent(rasterPalette([{left:0,right:128,top:0,bottom:128}],pixels,128,
-      (x,y)=>pixels[(y*128+x)*4+3]>=80)),
-    accent: most(colors.filter(color => color !== primary)),
+    markup,name,size,linear,kind,primary:structure?.outline||primary,paletteInfo,
+    roles:structure?{innerStroke:structure.innerStroke,emphasis:[]}:singleIconAccent(raster),
+    accent: structure?.innerStroke || most(colors.filter(color => color !== primary)),
     complex: Boolean(root.querySelector('linearGradient,radialGradient,pattern,filter,image,style,use')) || new Set(colors).size > 2,
     padding: right < 0 ? null : Math.max(0, (128 - Math.max(right - left + 1, bottom - top + 1)) * size / 256),
     weight: most(stroked.map(node => Number.parseFloat(value(node, 'stroke-width', '1'))).filter(Number.isFinite)),
@@ -204,6 +207,45 @@ function rasterPalette(regions,pixels,stride,foreground) {
   const accentCandidates=clusters.filter(c=>c.count>=3 && c.count>=stableTotal*.0025).sort((a,b)=>b.count-a.count).slice(0,30).map(swatch);
   return {type:'raster',swatches,accentCandidates,approximate:true,complex:chosen.length>16 || (stableTotal>50 && ranked.length>55 && chosen.length>8),
     lowConfidence:scanned>0 && stableTotal/scanned<.3};
+}
+
+function lineColorRoles(regions,pixels,stride,foreground,palette) {
+  const colors=palette.swatches.slice(0,8).map(item=>({
+    ...item,rgb:item.color.slice(1).match(/../g).map(x=>parseInt(x,16)),edge:0,inside:0,coverage:0
+  }));
+  if(colors.length<2) return null;
+  let samples=0,area=0;
+  for(const {left,right,top,bottom} of regions){
+    const counts=new Set();
+    const w=right-left,h=bottom-top;
+    area+=w*h;
+    for(let y=top;y<bottom;y++) for(let x=left;x<right;x++){
+      if(!foreground(x,y)) continue;
+      samples++;
+      const i=(y*stride+x)*4;
+      const rgb=[pixels[i],pixels[i+1],pixels[i+2]];
+      let picked=null,delta=27;
+      for(const color of colors){
+        const error=Math.hypot(...rgb.map((v,k)=>v-color.rgb[k]));
+        if(error<delta){delta=error;picked=color;}
+      }
+      if(!picked) continue;
+      if(Math.min((x-left)/w,(right-1-x)/w,(y-top)/h,(bottom-1-y)/h)<.17) picked.edge++;
+      else picked.inside++;
+      counts.add(picked);
+    }
+    for(const color of counts) color.coverage++;
+  }
+  if(!area || samples/area>.51) return null;
+  const outer=[...colors].sort((a,b)=>b.edge-a.edge)[0];
+  if(outer.edge<samples*.15) return null;
+  const hue=hueOf(outer.rgb);
+  const inner=colors.filter(color=>color!==outer && color.inside>=samples*.045 &&
+    color.coverage>=Math.ceil(regions.length*.5) &&
+    hueOf(color.rgb)!==hue &&
+    Math.hypot(...perceptual(color.rgb).map((v,k)=>v-perceptual(outer.rgb)[k]))>.13)
+    .sort((a,b)=>b.inside-a.inside)[0];
+  return inner ? {outline:outer.color,innerStroke:inner.color} : null;
 }
 
 function singleIconAccent(palette, fill) {
@@ -386,6 +428,8 @@ async function inspectBitmap(file, mime) {
     }
     if (!palette.size) throw new Error('未找到可识别的图标轮廓。');
     const ranked = [...palette.values()].sort((a,b) => b.count-a.count);
+    const paletteInfo=rasterPalette(regions,pixels,width,foreground);
+    const structural=most(kinds)==='line' ? lineColorRoles(regions,pixels,width,foreground,paletteInfo) : null;
     const kind=most(kinds)||'solid';
     const linear=kind==='line';
     const hueRanks=[...hues].sort((a,b)=>b[1].coverage-a[1].coverage||b[1].count-a[1].count);
@@ -426,10 +470,9 @@ async function inspectBitmap(file, mime) {
       }
       if(inside>=Math.max(3,(right-left)*(bottom-top)*.012)) white++;
     }
-    const paletteInfo=rasterPalette(regions,pixels,width,foreground);
     const hybridFill=kind==='hybrid' && darkOutline ? color(accent) : undefined;
-    const singleAccent=!isSheet ? singleIconAccent(paletteInfo,hybridFill) : null;
-    const roles = {dark:color(dark),light:color(light),white,emphasis:singleAccent?.emphasis || emphasis,hybridFill,sharedAccent:sharedAccent?.color || singleAccent?.sharedAccent};
+    const singleAccent=!isSheet && !structural ? singleIconAccent(paletteInfo,hybridFill) : null;
+    const roles = {dark:color(dark),light:color(light),white,emphasis:structural ? [] : singleAccent?.emphasis || emphasis,hybridFill,innerStroke:structural?.innerStroke,sharedAccent:structural ? undefined : sharedAccent?.color || singleAccent?.sharedAccent};
     const patches = isSheet || isLabeledIcon ? regions.slice(0,32).map(region=>{
       const patch=reconstructRegion(region,pixels,width,foreground,sharedHue,emphasis,primary.rgb);
       const crop=document.createElement('canvas');
@@ -440,7 +483,7 @@ async function inspectBitmap(file, mime) {
     const size = 24;
     const weight = widths.sort((a,b) => a-b)[Math.floor(widths.length/2)];
     return {markup, name:file.name, bitmap:true, sampleCount:regions.length, size, linear, kind, sharedHue, sharedCount:shared?.coverage, highlights, roles, patches, paletteInfo,
-      primary:color(primary), accent:color(accent), weight:kind!=='solid' ? weight : undefined,
+      primary:structural?.outline || color(primary), accent:structural?.innerStroke || color(accent), weight:kind!=='solid' ? weight : undefined,
       cap:kind!=='solid' ? 'round' : undefined, join:kind!=='solid' ? 'round' : undefined,
       padding:isSheet || isLabeledIcon ? 2 : Math.max(0,(1-drawing/Math.max(width,height))*size/2)};
   } finally {
@@ -633,7 +676,7 @@ function applyReferences(all, failures = [], preferred = activeReference) {
     const v = most(family.map(item => item[key]).filter(Boolean));
     if (v && (el(key).type === 'color' || [...el(key).options].some(option => option.value === v))) el(key).value = v;
   }
-  el('use-accent').checked = items.some(item => item.bitmap && item.linear && item.accent);
+  el('use-accent').checked = Boolean(referenceRoles?.innerStroke) || items.some(item => item.bitmap && item.linear && item.accent);
   el('use-detail-color').checked=Boolean(referenceRoles?.sharedAccent);
   if(referenceRoles?.hybridFill) el('accent').value=referenceRoles.hybridFill;
   if (!activeReference.primary) el('primary').value='#252642';
@@ -642,6 +685,7 @@ function applyReferences(all, failures = [], preferred = activeReference) {
   const labels={line:'线性',solid:'面性',hybrid:'线面结合'};
   const notes=['当前参考图：'+activeReference.name+'。',kind?'识别为'+labels[kind]+'图标。':'轮廓类型待确认。'];
   if(referenceRoles?.hybridFill) notes.push('识别到深色轮廓与独立填充块。');
+  if(referenceRoles?.innerStroke) notes.push('外轮廓和内部功能线使用不同颜色。');
   if(!referenceRoles?.sharedAccent && !referenceRoles?.hybridFill) notes.push('未检测到可用于生成的独立点缀色。');
   for(const item of items){
     if(item.sampleCount>1 && item.sharedCount>=item.sampleCount*.6) notes.push(item.sharedHue+'色系为共用色（'+item.sharedCount+'/'+item.sampleCount+' 枚）。');
@@ -655,7 +699,7 @@ function applyReferences(all, failures = [], preferred = activeReference) {
   if (items.some(x=>x.complex)) notes.push('复杂光影和渐变以当前生成规格近似。');
   if(referenceRoles){
     const entries = [
-      ['主体色',el('primary').value], ['暗部色',referenceRoles.dark],
+      [referenceRoles.innerStroke?'外轮廓色':'主体色',el('primary').value], ['内部功能线',referenceRoles.innerStroke], ['暗部色',referenceRoles.innerStroke?null:referenceRoles.dark],
       [referenceRoles.hybridFill?'填充色':'浅色层',referenceRoles.hybridFill||referenceRoles.light], ['疑似反白细节',referenceRoles.white ? '#ffffff' : null],
       ...referenceRoles.emphasis.map(item=>[(item.shared?'共用':'局部')+item.label+'点缀',item.color])
     ];
@@ -727,7 +771,7 @@ function drawSkill(icon, options) {
     const outline=layer.role==='body' && layer.fill==='none';
     const detail=options.roles?.sharedAccent || options.accent;
     const fill=layer.role==='surface' ? options.accent : layer.role==='body' && !outline ? options.primary : layer.fill===icon.generatedAccent ? detail : layer.fill;
-    const stroke=outline && layer.stroke!=='none' ? options.primary : layer.stroke===icon.generatedAccent ? detail : layer.stroke;
+    const stroke=layer.role==='inner' ? (options.roles?.innerStroke || options.primary) : outline && layer.stroke!=='none' ? options.primary : layer.stroke===icon.generatedAccent ? detail : layer.stroke;
     for(const [name,value] of Object.entries({d:layer.d,fill,stroke,
       'stroke-width':layer.width,'stroke-linecap':options.cap,'stroke-linejoin':options.join,
       'fill-rule':'evenodd','data-role':layer.role})){
@@ -770,13 +814,13 @@ function draw(icon, mode, options) {
   root.append(container);
   const group = document.createElementNS(ns, 'g');
   container.append(group);
-  for (const [index, {d, tone}] of paths.entries()) {
+  for (const {d,tone} of paths) {
     const path = document.createElementNS(ns, 'path');
     path.setAttribute('d', d);
     path.setAttribute('fill', mode === 'line' ? 'none' : tone === 'b' ? accent : primary);
     path.setAttribute('fill-rule', 'evenodd');
     if(mode==='hybrid') path.setAttribute('fill',tone==='b'?'none':primary);
-    if (mode === 'line' && useAccent && paths.length > 1 && index === paths.length-1) path.setAttribute('stroke', accent);
+
     group.append(path);
   }
   const host = document.createElement('div');
@@ -786,6 +830,12 @@ function draw(icon, mode, options) {
   let box;
   try {
     box = group.getBBox();
+    if(mode==='line' && useAccent && group.children.length>1){
+      const gap=Math.max(box.width,box.height)*.045;
+      const candidates=[...group.children].map(path=>({path,b:path.getBBox()})).filter(({b})=>
+        b.x>box.x+gap && b.y>box.y+gap && b.x+b.width<box.x+box.width-gap && b.y+b.height<box.y+box.height-gap);
+      for(const {path} of candidates) path.setAttribute('stroke',accent);
+    }
     if(mode!=='line'){
       const shapes=[...group.children].map(path=>{
         const bounds=path.getBBox();
@@ -835,7 +885,7 @@ function draw(icon, mode, options) {
 function settings() {
   const detail=el('use-detail-color').checked ? el('detail-color').value : null;
   const hybridFill=el('mode').value==='hybrid' ? el('accent').value : null;
-  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:{...referenceRoles,sharedAccent:detail,hybridFill},shape:referenceShape,hasReference:Boolean(activeReference),inferAccent:Boolean(activeReference) && !accentOverride && !detail,accentCandidates:activeReference?.paletteInfo?.accentCandidates?.filter(item=>item.fraction<=.28).map(item=>item.color) || [],palettes:activeReference?.paletteInfo?.swatches.slice(0,12).map(({color,share})=>({color,share})) || []};
+  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:{...referenceRoles,sharedAccent:detail,hybridFill,innerStroke:el('mode').value==='line'&&el('use-accent').checked ? el('accent').value : null},shape:referenceShape,hasReference:Boolean(activeReference),inferAccent:Boolean(activeReference) && !accentOverride && !detail && !referenceRoles?.innerStroke,accentCandidates:activeReference?.paletteInfo?.accentCandidates?.filter(item=>item.fraction<=.28).map(item=>item.color) || [],palettes:activeReference?.paletteInfo?.swatches.slice(0,12).map(({color,share})=>({color,share})) || []};
 }
 
 function render() {
@@ -1018,8 +1068,8 @@ function showChoices() {
 
 el('skill-generate').onclick=generateWithSkill;
 function syncColorControls(){
-  el('accent-label').textContent=el('mode').value==='hybrid'?'实心填充色':'浅层／辅助色';
-  el('accent-help').textContent=el('mode').value==='hybrid'?'用于闭合色块，轮廓使用主体色':'用于高光、次要面或辅助线';
+  el('accent-label').textContent=el('mode').value==='hybrid'?'实心填充色':el('mode').value==='line'?'内部功能线色':'浅层／辅助色';
+  el('accent-help').textContent=el('mode').value==='hybrid'?'用于闭合色块，轮廓使用主体色':el('mode').value==='line'?'用于内部符号和辅助线，外轮廓使用主体色':'用于高光、次要面或辅助线';
   el('detail-color').disabled=!el('use-detail-color').checked;
   el('detail-color-row').hidden=el('detail-color').disabled;
   for(const id of ['primary','accent','detail-color']) el(id+'-hex').value=el(id).value.toUpperCase();
