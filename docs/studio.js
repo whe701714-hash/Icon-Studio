@@ -12,6 +12,7 @@ const aliases = {
 };
 let references = [];
 let activeReference = null;
+let accentOverride = false;
 let referenceRoles = null;
 let referenceShape = null;
 let skillHistory = [];
@@ -197,20 +198,30 @@ function rasterPalette(regions,pixels,stride,foreground) {
   }
   const floor=Math.max(3,stableTotal*.009);
   const chosen=clusters.filter(c=>c.count>=floor || (c.count>=5&&c.regions.size>=2)).sort((a,b)=>b.count-a.count);
-  const swatches=chosen.map(c=>({color:'#'+c.rgb.map(n=>n.toString(16).padStart(2,'0')).join(''),count:c.count,
-    share:Math.round(100*c.count/Math.max(1,stableTotal)),coverage:c.regions.size}));
-  return {type:'raster',swatches,approximate:true,complex:chosen.length>16 || (stableTotal>50 && ranked.length>55 && chosen.length>8),
+  const swatch=c=>({color:'#'+c.rgb.map(n=>n.toString(16).padStart(2,'0')).join(''),count:c.count,
+    share:Math.round(100*c.count/Math.max(1,stableTotal)),fraction:c.count/Math.max(1,stableTotal),coverage:c.regions.size});
+  const swatches=chosen.map(swatch);
+  const accentCandidates=clusters.filter(c=>c.count>=3 && c.count>=stableTotal*.0025).sort((a,b)=>b.count-a.count).slice(0,30).map(swatch);
+  return {type:'raster',swatches,accentCandidates,approximate:true,complex:chosen.length>16 || (stableTotal>50 && ranked.length>55 && chosen.length>8),
     lowConfidence:scanned>0 && stableTotal/scanned<.3};
 }
 
-function singleIconAccent(palette) {
-  const [body,...rest]=palette.swatches;
-  const hue=color=>hueOf(color.slice(1).match(/../g).map(value=>parseInt(value,16)));
-  const base=body&&hue(body.color);
-  if(!body || body.share<48 || palette.complex) return null;
-  const accent=rest.find(item=>item.share>=3 && item.share<=27 && hue(item.color) && hue(item.color)!==base);
+function singleIconAccent(palette, fill) {
+  const [body]=palette.swatches;
+  if(!body || palette.complex) return null;
+  const decode=color=>color.slice(1).match(/../g).map(value=>parseInt(value,16));
+  const bases=[body.color,fill].filter(Boolean).map(decode);
+  const candidates=palette.accentCandidates || palette.swatches;
+  const accent=candidates.find(item=>{
+    const rgb=decode(item.color);
+    const hue=hueOf(rgb);
+    const fraction=item.fraction ?? item.share/100;
+    return hue && fraction>=.0035 && fraction<=.275 && bases.every(base=>
+      hueOf(base)!==hue && Math.hypot(...perceptual(base).map((v,i)=>v-perceptual(rgb)[i]))>.16);
+  });
   if(!accent) return null;
-  return {emphasis:[{hue:hue(accent.color),label:hue(accent.color),color:accent.color,coverage:1,shared:false}],sharedAccent:accent.color};
+  const hue=hueOf(decode(accent.color));
+  return {emphasis:[{hue,label:hue,color:accent.color,coverage:1,shared:false}],sharedAccent:accent.color};
 }
 
 function reconstructRegion(box, pixels, stride, foreground, mainHue, emphasis, primary) {
@@ -365,7 +376,7 @@ async function inspectBitmap(file, mime) {
       const outlinedFill=dark/box>.1 && dark/box<.55 && colorSurface>.055;
       kinds.push(outlinedFill?'hybrid':broad>.34?'solid':density>.51?'hybrid':'line');
       for (const [hue,count] of regionColors) {
-        if (count<Math.max(3,box*.009)) continue;
+        if (count<Math.max(3,box*.004)) continue;
         const prev=hues.get(hue)||{count:0,coverage:0};
         prev.count+=count;prev.coverage++;hues.set(hue,prev);
       }
@@ -384,7 +395,7 @@ async function inspectBitmap(file, mime) {
     const primary=(darkOutline&&ranked.find(item=>neutralDark(item.rgb)))||tones[0]||ranked[0];
     const accent=darkOutline ? ranked.find(item=>hueOf(item.rgb)) :
       tones.find(item=>distance(item.rgb,primary.rgb)>60 && item.count>=Math.max(3,primary.count*.025));
-    const highlights=hueRanks.slice(1).filter(([,v])=>v.count>=ink*.012 || v.coverage>=Math.max(2,regions.length*.5));
+    const highlights=hueRanks.slice(1).filter(([,v])=>v.count>=ink*.006 || v.coverage>=Math.max(2,regions.length*.5));
     const color = item => item && '#' + item.rgb.map(n => n.toString(16).padStart(2,'0')).join('');
     const brightness = ({rgb}) => .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];
     const eligible = tones.filter(item=>item.count>=Math.max(4,primary.count*.05));
@@ -417,8 +428,8 @@ async function inspectBitmap(file, mime) {
     }
     const paletteInfo=rasterPalette(regions,pixels,width,foreground);
     const hybridFill=kind==='hybrid' && darkOutline ? color(accent) : undefined;
-    const singleAccent=!isSheet && !hybridFill && singleIconAccent(paletteInfo)?.sharedAccent;
-    const roles = {dark:color(dark),light:color(light),white,emphasis,hybridFill,sharedAccent:sharedAccent?.color || singleAccent || undefined};
+    const singleAccent=!isSheet ? singleIconAccent(paletteInfo,hybridFill) : null;
+    const roles = {dark:color(dark),light:color(light),white,emphasis:singleAccent?.emphasis || emphasis,hybridFill,sharedAccent:sharedAccent?.color || singleAccent?.sharedAccent};
     const patches = isSheet || isLabeledIcon ? regions.slice(0,32).map(region=>{
       const patch=reconstructRegion(region,pixels,width,foreground,sharedHue,emphasis,primary.rgb);
       const crop=document.createElement('canvas');
@@ -549,6 +560,7 @@ function applyReferences(all, failures = [], preferred = activeReference) {
   activeReference=all.includes(preferred)?preferred:all.at(-1) || null;
   const items=activeReference ? [activeReference] : [];
   if(previousReference!==activeReference){
+    accentOverride=false;
     ++generation;
     choices=[];
     el('candidates').replaceChildren();
@@ -823,7 +835,7 @@ function draw(icon, mode, options) {
 function settings() {
   const detail=el('use-detail-color').checked ? el('detail-color').value : null;
   const hybridFill=el('mode').value==='hybrid' ? el('accent').value : null;
-  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:{...referenceRoles,sharedAccent:detail,hybridFill},shape:referenceShape,hasReference:Boolean(activeReference),palettes:activeReference?.paletteInfo?.swatches.slice(0,12).map(({color,share})=>({color,share})) || []};
+  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:{...referenceRoles,sharedAccent:detail,hybridFill},shape:referenceShape,hasReference:Boolean(activeReference),inferAccent:Boolean(activeReference) && !accentOverride && !detail,accentCandidates:activeReference?.paletteInfo?.accentCandidates?.filter(item=>item.fraction<=.28).map(item=>item.color) || [],palettes:activeReference?.paletteInfo?.swatches.slice(0,12).map(({color,share})=>({color,share})) || []};
 }
 
 function render() {
@@ -963,12 +975,18 @@ async function generateWithSkill() {
     const data=await request.json();
     if(!request.ok) throw Error(data.error||'Skill 生成失败。');
     if(current!==generation) return;
-    choices=data.icons.map(icon=>({...icon,generatedAccent:applied.roles.sharedAccent}));
+    const detected=applied.inferAccent && /^#[0-9a-f]{6}$/i.test(data.detectedAccent||'') ? data.detectedAccent : null;
+    if(detected && !accentOverride){
+      el('use-detail-color').checked=true;
+      el('detail-color').value=detected;
+      syncColorControls();
+    }
+    choices=data.icons.map(icon=>({...icon,generatedAccent:applied.roles.sharedAccent||detected}));
     skillHistory=[...skillHistory,...data.icons].slice(-6);
     selected=0;
     exportName=name;
     button.textContent='用 Skill 再生成';
-    el('result').textContent='Kubai Skill · '+data.analysis;
+    el('result').textContent='Kubai Skill · '+(detected?'从参考图确认点缀色 '+detected.toUpperCase()+'。':'')+data.analysis;
     showChoices();
   }catch(error){
     if(current!==generation)return;
@@ -1020,6 +1038,7 @@ el('samples').onclick = async () => {
   } catch (error) { if (version === requestVersion) el('analysis').textContent = error.message; }
 };
 style.oninput = event => {
+  if(['use-detail-color','detail-color'].includes(event.target.id)) accentOverride=true;
   syncMode();
   syncColorControls();
   if (event.target === el('mode')) {
