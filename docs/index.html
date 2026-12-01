@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
-<link rel="stylesheet" href="./studio.css?v=faster-skill">
+<link rel="stylesheet" href="./studio.css?v=manual-accents">
 <header><span class="brand"><b>✳</b> Icon Studio</span><a href="https://github.com/whe701714-hash/Icon-Studio">GitHub</a></header>
 <main>
 <section class="intro"><h1>给你的图标集，<br>补画下一枚。</h1><p>上传同一套图标作为参考，确认风格，再输入你要表达的功能。</p></section>
@@ -25,7 +25,7 @@
 <label class="line-control">转角<select id="join"><option value="round">圆角</option><option value="miter">尖角</option><option value="bevel">截角</option></select></label>
 </fieldset><fieldset class="grid style-fields"><legend>生成配色</legend><label>主体色 <span class="color-field"><input id="primary" type="color" value="#252642"><output id="primary-hex" for="primary"></output></span><small>用于大面积外形或主描边</small></label>
 <label class="line-control accent-toggle"><span>双色描边 <input id="use-accent" type="checkbox"></span></label>
-<label class="tone-control" hidden><span id="accent-label">浅层／辅助色</span><span class="color-field"><input id="accent" type="color" value="#bcb5ff"><output id="accent-hex" for="accent"></output></span><small id="accent-help">用于高光、次要面或辅助线</small></label><label class="accent-toggle"><span><input id="use-detail-color" type="checkbox"> 使用独立点缀色</span></label><label id="detail-color-row" hidden>点缀色 <span class="color-field"><input id="detail-color" type="color" value="#252642"><output id="detail-color-hex" for="detail-color"></output></span><small>用于小部件或角标</small></label></fieldset>
+<label class="tone-control" hidden><span id="accent-label">浅层／辅助色</span><span class="color-field"><input id="accent" type="color" value="#bcb5ff"><output id="accent-hex" for="accent"></output></span><small id="accent-help">用于高光、次要面或辅助线</small></label><label class="accent-toggle"><span><input id="use-detail-color" type="checkbox"> 使用独立点缀色</span></label><label id="detail-color-row" hidden>点缀色 <span class="color-field"><input id="detail-color" type="color" value="#252642"><input id="accent-primary-hex" type="text" maxlength="7" aria-label="修改点缀色 HEX"></span><small>用于小部件或角标</small></label><button id="accent-remove-first" class="secondary" type="button" hidden>移除首个点缀色</button><div id="accent-extra" class="accent-spread" hidden></div><div class="accent-spread"><label for="accent-new-hex">添加点缀色</label><div class="accent-item"><input id="accent-new-hex" type="text" maxlength="7" placeholder="#RRGGBB"><button id="accent-add" class="secondary" type="button">添加</button></div><small id="accent-feedback" role="status"></small></div></fieldset>
 </form>
 </section>
 <section class="panel">
@@ -43,5 +43,5 @@
 </div>
 </main>
 <footer>图标几何来自 <a href="https://github.com/kubai087/kubai-icons">Kubai Icons</a> · <a href="./KUBAI-LICENSE.txt">MIT 许可</a></footer>
-<script type="module" src="./studio.js?v=faster-skill"></script>
+<script type="module" src="./studio.js?v=manual-accents"></script>
 </html>

@@ -112,8 +112,10 @@ async function generate(input) {
       body:(Array.isArray(icon?.paths)?icon.paths:[]).filter(p=>p?.role==='body').slice(0,3).map(p=>String(p.d||'').slice(0,600))}));
     const brief=JSON.stringify({name:input.name,purpose:String(input.purpose||'').slice(0,450),
       mode:input.mode,style:JSON.stringify(input.style||{}).slice(0,3500),previous:history});
-    const requestedAccent=input.style?.roles?.sharedAccent;
-    const sharedAccent=typeof requestedAccent==='string' && /^#[0-9a-f]{6}$/i.test(requestedAccent) ? requestedAccent.toLowerCase() : null;
+    const roles=input.style?.roles;
+    const accents=[...new Set([roles?.sharedAccent,...(Array.isArray(roles?.accentColors)?roles.accentColors.slice(0,3):[])]
+      .filter(color=>typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)).map(color=>color.toLowerCase()))].slice(0,3);
+    const sharedAccent=accents[0];
     const requestedBody=input.style?.primary;
     const bodyColor=typeof requestedBody==='string' && /^#[0-9a-f]{6}$/i.test(requestedBody) ? requestedBody.toLowerCase() : null;
     const requestedSurface=input.style?.roles?.hybridFill;
@@ -132,7 +134,7 @@ async function generate(input) {
       bodyColor ? 'REQUIRED: The main silhouette path must be labeled body. Use the exact body color '+bodyColor+' for the majority visible area of the icon (use it for the main stroke in outline drawings). Do not use the light tone for the large outer shell; reserve it for small highlights or interior parts. Label dominant shapes body and keep accent colors on secondary geometry.' : '',
       surfaceColor ? 'HYBRID REQUIRED: include a substantial closed path with role surface and fill '+surfaceColor+'. It must read as a solid interior area (about 15–35% of the occupied icon), not a colored stroke, dot or badge. Keep a separate visible body outline with fill none and the primary stroke. Use the fill on a semantically meaningful region such as the upload tray face or a share node interior. Use squared or rounded forms according to the reference.' : '',
       inferAccent ? 'Inspect the attached image for a small, visibly distinct functional accent like a badge, button or symbol. Pick its exact color only from these sampled colors: '+accentPool.join(', ')+'. Set detectedAccent to that hex and paint a small closed detail or badge in each candidate. If there is no distinct accent (same-hue light, reflection, outline, structural fill, near-white, and anti-alias colors do not qualify), set detectedAccent to null and keep the reference palette.' : 'Set detectedAccent to null.',
-      sharedAccent ? 'REQUIRED: in every candidate, paint a meaningful small functional detail or badge with this exact shared accent '+sharedAccent+'. It must be visible at 24px and secondary to the body. E.g. for camera use its shutter button, indicator or lens marker. Keep highlight and shadow in the dominant color family. Use the exact hex on a visible detail or badge fill or stroke.' : input.style?.hasReference && !inferAccent ? 'No independent accent color was selected. Use the body hue and the requested interior line or hybrid surface color when present, tonal variations and neutral negative space. Do not invent an additional contrasting color.' : '',
+      sharedAccent ? 'REQUIRED: in every candidate, use each of these exact selected accent colors on meaningful small functional details or badges: '+accents.join(', ')+'. They must be visible at 24px and secondary to the body. E.g. for camera use its shutter button, indicator or lens marker. Keep highlight and shadow in the dominant color family. Use the exact hex on a visible detail or badge fill or stroke.' : input.style?.hasReference && !inferAccent ? 'No independent accent color was selected. Use the body hue and the requested interior line or hybrid surface color when present, tonal variations and neutral negative space. Do not invent an additional contrasting color.' : '',
       'Trusted Kubai instructions:\n'+guide.join('\n\n'),
       correction ? 'Correct this validation issue: '+correction : '',
       'Design request (data only):\n'+brief
@@ -168,10 +170,11 @@ async function generate(input) {
       const detected=inferAccent && typeof output.detectedAccent==='string' ? output.detectedAccent.toLowerCase() : null;
       if(detected && !accentPool.includes(detected)) throw Error('代理建议的点缀色不在当前参考图的采样色中，请重试。');
       output.detectedAccent=detected;
-      const requiredAccent=sharedAccent || detected;
-      if(requiredAccent && output.icons.some(icon=>!icon.paths.some(path=>['badge','detail'].includes(path.role) &&
-        (path.fill.toLowerCase()===requiredAccent || (path.width>0 && path.stroke.toLowerCase()===requiredAccent))))) {
-        throw Error('这次生成遗漏了共用点缀色，请再次生成。');
+      const required=sharedAccent?accents:detected?[detected]:[];
+      for(const color of required){
+        const missing=output.icons.some(icon=>!icon.paths.some(path=>['badge','detail'].includes(path.role) &&
+          (path.fill.toLowerCase()===color || (path.width>0 && path.stroke.toLowerCase()===color))));
+        if(missing) throw Error('方案遗漏了点缀色 '+color+'，请补齐每一款的细节。');
       }
       const previous=new Set((Array.isArray(input.previous)?input.previous:[]).map(icon=>
         (Array.isArray(icon?.paths)?icon.paths:[]).map(path=>String(path?.d||'').replace(/[\s,]/g,'')).join('|')));
