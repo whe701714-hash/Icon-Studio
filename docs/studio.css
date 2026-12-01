@@ -3,3 +3,5 @@
 .reference{display:flex;gap:6px;padding:6px 6px 6px 10px}.reference .remove{width:32px;height:32px;padding:0;background:#eae6f8;color:#423080;font-size:1.2rem;line-height:1}.reference .remove:hover{background:#f5dfe6;color:#8e2246}.preview img{object-fit:contain}
 
 .accent-toggle input{width:auto;vertical-align:middle;margin-left:6px}
+
+.roles{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.roles span{display:inline-flex;align-items:center;gap:5px;background:#f5f4fa;border-radius:8px;padding:4px 7px;font-size:.8rem}.roles i{width:12px;height:12px;border:1px solid #b8b6ca;border-radius:4px}

@@ -11,6 +11,7 @@ const aliases = {
   锁定: 'lock', 日历: 'calendar', 相机: 'camera', 帮助: 'circle-help'
 };
 let references = [];
+let referenceRoles = null;
 let choices = [];
 let selected = 0;
 let svg = '';
@@ -215,9 +216,33 @@ async function inspectBitmap(file, mime) {
       tones.find(item=>distance(item.rgb,primary.rgb)>60 && item.count>=Math.max(3,primary.count*.025));
     const highlights=hueRanks.slice(1).filter(([,v])=>v.coverage<regions.length*.6 && v.count>=ink*.025);
     const color = item => item && '#' + item.rgb.map(n => n.toString(16).padStart(2,'0')).join('');
+    const brightness = ({rgb}) => .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];
+    const eligible = tones.filter(item=>item.count>=Math.max(4,primary.count*.05));
+    const dark = eligible.filter(item=>brightness(item)<brightness(primary)-18).sort((a,b)=>brightness(a)-brightness(b))[0];
+    const light = eligible.filter(item=>brightness(item)>brightness(primary)+24).sort((a,b)=>brightness(b)-brightness(a))[0];
+    const emphasis = highlights.map(([hue,stats])=>({hue,coverage:stats.coverage,color:color(ranked.find(item=>hueOf(item.rgb)===hue))}));
+    let white = 0;
+    for(const {left,right,top,bottom} of regions){
+      let inside=0;
+      for(let y=top+1;y<bottom-1;y++) for(let x=left+1;x<right-1;x++){
+        const i=(y*width+x)*4;
+        if(pixels[i+3]<245 || Math.min(pixels[i],pixels[i+1],pixels[i+2])<235) continue;
+        const enclosed = [[-1,0],[1,0],[0,-1],[0,1]].every(([dx,dy])=>{
+          for(let step=1;step<=Math.min(right-left,bottom-top)*.42;step++){
+            const px=x+dx*step, py=y+dy*step;
+            if(px<left||px>=right||py<top||py>=bottom) break;
+            if(foreground(px,py)) return true;
+          }
+          return false;
+        });
+        if(enclosed) inside++;
+      }
+      if(inside>=Math.max(3,(right-left)*(bottom-top)*.012)) white++;
+    }
+    const roles = {dark:color(dark),light:color(light),white,emphasis};
     const size = 24;
     const weight = widths.sort((a,b) => a-b)[Math.floor(widths.length/2)];
-    return {markup, name:file.name, bitmap:true, sampleCount:regions.length, size, linear, kind, sharedHue, sharedCount:shared?.coverage, highlights,
+    return {markup, name:file.name, bitmap:true, sampleCount:regions.length, size, linear, kind, sharedHue, sharedCount:shared?.coverage, highlights, roles,
       primary:color(primary), accent:color(accent), weight:kind!=='solid' ? weight : undefined,
       cap:kind!=='solid' ? 'round' : undefined, join:kind!=='solid' ? 'round' : undefined,
       padding:isSheet ? 2 : Math.max(0,(1-drawing/Math.max(width,height))*size/2)};
@@ -244,6 +269,10 @@ function syncMode() {
 
 function applyReferences(items, failures = []) {
   references = items;
+  referenceRoles = [...items].filter(item=>item.roles).sort((a,b)=>b.sampleCount-a.sampleCount)[0]?.roles || null;
+  const rolesPanel=el('roles');
+  rolesPanel.replaceChildren();
+  rolesPanel.hidden=true;
   el('refs').replaceChildren(...items.map((item, index) => {
     const {markup, name} = item;
     const tile = document.createElement('span');
@@ -294,6 +323,23 @@ function applyReferences(items, failures = []) {
   if (family.length !== items.length || new Set(family.map(x => x.weight)).size > 1 || new Set(family.map(x => x.primary)).size > 1) notes.push('样本存在风格差异，请确认下方规格。');
   if (kind==='solid' && family.some(x=>x.accent)) notes.push('生成采用同色深浅配色。');
   if (items.some(x=>x.complex)) notes.push('复杂光影和渐变以当前生成规格近似。');
+  if(referenceRoles){
+    const entries = [
+      ['主体色',el('primary').value], ['暗部色',referenceRoles.dark],
+      ['浅色层',referenceRoles.light], ['疑似反白细节',referenceRoles.white ? '#ffffff' : null],
+      ...referenceRoles.emphasis.map(item=>['局部'+item.hue+'色',item.color])
+    ];
+    for(const [label,color] of entries){
+      if(!color) continue;
+      const item=document.createElement('span');
+      const swatch=document.createElement('i');
+      swatch.style.backgroundColor=color;
+      item.append(swatch,document.createTextNode(label+' '+color.toUpperCase()));
+      rolesPanel.append(item);
+    }
+    rolesPanel.hidden=!rolesPanel.children.length;
+    if(referenceRoles.dark && referenceRoles.light && kind==='solid') notes.push('检测到同色明暗层次，预览会应用分层着色。');
+  }
   el('analysis').textContent = [...notes, ...failures].join(' ');
   syncMode();
   if (previousMode !== el('mode').value && el('name').value.trim()) generate();
@@ -341,12 +387,30 @@ function draw(icon, mode, options) {
   const root = document.createElementNS(ns, 'svg');
   root.setAttribute('xmlns', ns);
   root.setAttribute('viewBox', '0 0 ' + size + ' ' + size);
+  let surface = primary;
+  const roles = options.roles;
+  if(mode==='duotone' && roles?.dark && roles.light){
+    const defs=document.createElementNS(ns,'defs');
+    const gradient=document.createElementNS(ns,'linearGradient');
+    gradient.id='surface';
+    gradient.setAttribute('x2','0%');
+    gradient.setAttribute('y2','100%');
+    for(const [offset,color] of [['0%',roles.light],['28%',primary],['82%',primary],['100%',roles.dark]]){
+      const stop=document.createElementNS(ns,'stop');
+      stop.setAttribute('offset',offset);
+      stop.setAttribute('stop-color',color);
+      gradient.append(stop);
+    }
+    defs.append(gradient);
+    root.append(defs);
+    surface='url(#surface)';
+  }
   const group = document.createElementNS(ns, 'g');
   root.append(group);
   for (const [index, {d, tone}] of paths.entries()) {
     const path = document.createElementNS(ns, 'path');
     path.setAttribute('d', d);
-    path.setAttribute('fill', mode === 'line' ? 'none' : tone === 'b' ? accent : primary);
+    path.setAttribute('fill', mode === 'line' ? 'none' : tone === 'b' ? accent : surface);
     path.setAttribute('fill-rule', 'evenodd');
     if(mode==='hybrid' && (tone==='b'||paths.length===1)){path.setAttribute('stroke',primary);path.setAttribute('fill',accent);}
     if (mode === 'line' && useAccent && paths.length > 1 && index === paths.length-1) path.setAttribute('stroke', accent);
@@ -372,7 +436,7 @@ function draw(icon, mode, options) {
 }
 
 function settings() {
-  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked};
+  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:referenceRoles};
 }
 
 function render() {
