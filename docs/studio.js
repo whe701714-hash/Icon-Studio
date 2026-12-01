@@ -1032,27 +1032,12 @@ async function generateWithSkill() {
   const key=JSON.stringify([name,mode,activeReference?.name]);
   if(key!==skillKey){skillKey=key;skillHistory=[];}
   el('result').textContent='Kubai Skill 正在读取参考图并绘制新造型…';
-  let settled=false;
-  if(!choices.length && !skillHistory.length){
-    const dataMode=mode==='hybrid'?'duotone':mode;
-    catalog(dataMode).then(data=>{
-      if(settled || current!==generation || choices.length) return;
-      const available=data.filter(icon=>dataMode==='line'?Object.values(icon.w||{}).some(paths=>paths?.length):icon.layers?.length);
-      const preview=concepts(available,name,purpose,mode,0,referenceShape).items;
-      if(!preview.length)return;
-      choices=preview;
-      selected=0;
-      exportName=name;
-      el('result').textContent='先显示图库预览。Kubai Skill 正在绘制，将自动替换为新方案…';
-      showChoices();
-    }).catch(()=>{});
-  }
   try{
     const images=activeReference ? [await referencePng(activeReference)] : [];
     if(current!==generation)return;
     const applied=settings();
     const request=await fetch(localSkillEndpoint(),{
-      method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(365000),
+      method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(195000),
       body:JSON.stringify({name,purpose,mode,style:applied,images,previous:skillHistory})
     });
     const data=await request.json();
@@ -1064,21 +1049,19 @@ async function generateWithSkill() {
       el('detail-color').value=detected;
       syncColorControls();
     }
-    settled=true;
     const used=applied.roles.accentColors.length?applied.roles.accentColors:detected?[detected]:[];
     choices=data.icons.map(icon=>({...icon,generatedAccents:used}));
     skillHistory=[...skillHistory,...data.icons].slice(-6);
     selected=0;
     exportName=name;
     button.textContent='用 Skill 再生成';
-    el('result').textContent='Kubai Skill'+(data.cached?' · 已复用校验结果':Number.isFinite(data.elapsedSeconds)?' · '+data.elapsedSeconds+' 秒':'')+' · '+(detected?'从参考图确认点缀色 '+detected.toUpperCase()+'。':'')+data.analysis;
+    el('result').textContent='Kubai Skill · '+(detected?'从参考图确认点缀色 '+detected.toUpperCase()+'。':'')+data.analysis;
     showChoices();
   }catch(error){
     if(current!==generation)return;
     el('result').textContent=error instanceof TypeError ?
       '无法连接本机 Skill 服务。请运行 node skill-server.mjs，再打开 http://127.0.0.1:4189。' : error.message;
   }finally{
-    settled=true;
     button.disabled=false;
     if(current===generation)quick.disabled=false;
   }
