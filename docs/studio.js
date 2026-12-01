@@ -541,6 +541,7 @@ function applyReferences(items, failures = []) {
   rolesPanel.hidden=true;
   showLayers(items);
   showPalette(items);
+  if(!items.length){el('use-detail-color').checked=false;syncColorControls();}
   el('refs').replaceChildren(...items.map((item, index) => {
     const {markup, name} = item;
     const tile = document.createElement('span');
@@ -578,6 +579,8 @@ function applyReferences(items, failures = []) {
     if (v && (el(key).type === 'color' || [...el(key).options].some(option => option.value === v))) el(key).value = v;
   }
   el('use-accent').checked = items.some(item => item.bitmap && item.linear && item.accent);
+  el('use-detail-color').checked=Boolean(referenceRoles?.sharedAccent);
+  if(referenceRoles?.sharedAccent) el('detail-color').value=referenceRoles.sharedAccent;
   if (!linear && family.every(item=>!item.accent)) el('accent').value=el('primary').value;
   const labels={line:'线性',solid:'面性',hybrid:'线面结合'};
   const notes=[kind?'识别为'+labels[kind]+'图标。':'轮廓类型待确认。'];
@@ -610,6 +613,7 @@ function applyReferences(items, failures = []) {
   }
   el('analysis').textContent = [...notes, ...failures].join(' ');
   syncMode();
+  syncColorControls();
   if (el('name').value.trim() && (choices.length || previousMode !== el('mode').value)) generate();
   else render();
 }
@@ -656,9 +660,15 @@ const gameConcepts=[
 function drawSkill(icon, options) {
   const root=document.createElementNS(ns,'svg');
   root.setAttribute('viewBox','0 0 24 24');
+  root.setAttribute('width',options.size);
+  root.setAttribute('height',options.size);
   for(const layer of icon.paths){
     const path=document.createElementNS(ns,'path');
-    for(const [name,value] of Object.entries({d:layer.d,fill:layer.fill,stroke:layer.stroke,
+    const outline=layer.role==='body' && layer.fill==='none';
+    const detail=options.roles?.sharedAccent || options.accent;
+    const fill=layer.role==='body' && !outline ? options.primary : layer.fill===icon.generatedAccent ? detail : layer.fill;
+    const stroke=outline && layer.stroke!=='none' ? options.primary : layer.stroke===icon.generatedAccent ? detail : layer.stroke;
+    for(const [name,value] of Object.entries({d:layer.d,fill,stroke,
       'stroke-width':layer.width,'stroke-linecap':options.cap,'stroke-linejoin':options.join,
       'fill-rule':'evenodd','data-role':layer.role})){
       path.setAttribute(name,value);
@@ -703,7 +713,7 @@ function draw(icon, mode, options) {
   for (const [index, {d, tone}] of paths.entries()) {
     const path = document.createElementNS(ns, 'path');
     path.setAttribute('d', d);
-    path.setAttribute('fill', mode === 'line' ? 'none' : tone === 'b' ? accent : surface);
+    path.setAttribute('fill', mode === 'line' ? 'none' : tone === 'b' ? accent : primary);
     path.setAttribute('fill-rule', 'evenodd');
     if(mode==='hybrid' && (tone==='b'||paths.length===1)){path.setAttribute('stroke',primary);path.setAttribute('fill',surface === primary ? accent : surface);}
     if (mode === 'line' && useAccent && paths.length > 1 && index === paths.length-1) path.setAttribute('stroke', accent);
@@ -716,12 +726,17 @@ function draw(icon, mode, options) {
   let box;
   try {
     box = group.getBBox();
-    if(mode!=='line' && roles?.sharedAccent && group.children.length>1){
-      const parts=[...group.children].slice(1).filter(path=>{
-        const part=path.getBBox();
-        return part.width*part.height>box.width*box.height*.025 && part.width*part.height<box.width*box.height*.36;
-      });
-      parts.at(-1)?.setAttribute('fill',roles.sharedAccent);
+    if(mode!=='line'){
+      const shapes=[...group.children].map(path=>{
+        const bounds=path.getBBox();
+        return {path,area:bounds.width*bounds.height};
+      }).sort((a,b)=>b.area-a.area);
+      const [body,...rest]=shapes;
+      if(body) body.path.setAttribute('fill',surface);
+      if(roles?.sharedAccent){
+        const detail=rest.find(part=>part.area>body.area*.025 && part.area<body.area*.36);
+        detail?.path.setAttribute('fill',roles.sharedAccent);
+      }
     }
   } finally { host.remove(); }
   const margin = icon.frame ? size*.19 : padding;
@@ -737,7 +752,7 @@ function draw(icon, mode, options) {
     const extent=size-inset*2;
     if(circle){edge.setAttribute('cx',size/2);edge.setAttribute('cy',size/2);edge.setAttribute('r',extent/2);}
     else{edge.setAttribute('x',inset);edge.setAttribute('y',inset);edge.setAttribute('width',extent);edge.setAttribute('height',extent);edge.setAttribute('rx',extent*.23);}
-    edge.setAttribute('fill',mode==='line'?'none':accent);
+    edge.setAttribute('fill','none');
     edge.setAttribute('stroke',primary);
     edge.setAttribute('stroke-width',mode==='duotone'?size*.035:weight*.65);
     container.prepend(edge);
@@ -752,7 +767,8 @@ function draw(icon, mode, options) {
 }
 
 function settings() {
-  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:referenceRoles,shape:referenceShape,palettes:references.slice(-3).map(item=>item.paletteInfo?.swatches.slice(0,12).map(({color,share})=>({color,share})))};
+  const detail=el('use-detail-color').checked ? el('detail-color').value : null;
+  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:{...referenceRoles,sharedAccent:detail},shape:referenceShape,palettes:references.slice(-3).map(item=>item.paletteInfo?.swatches.slice(0,12).map(({color,share})=>({color,share})))};
 }
 
 function render() {
@@ -883,14 +899,15 @@ async function generateWithSkill() {
   el('result').textContent='Kubai Skill 正在读取参考图并绘制新造型…';
   try{
     const images=await Promise.all(references.slice(-3).map(referencePng));
+    const applied=settings();
     const request=await fetch(localSkillEndpoint(),{
       method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(195000),
-      body:JSON.stringify({name,purpose,mode,style:settings(),images,previous:skillHistory})
+      body:JSON.stringify({name,purpose,mode,style:applied,images,previous:skillHistory})
     });
     const data=await request.json();
     if(!request.ok) throw Error(data.error||'Skill 生成失败。');
     if(current!==generation) return;
-    choices=data.icons;
+    choices=data.icons.map(icon=>({...icon,generatedAccent:applied.roles.sharedAccent}));
     skillHistory=[...skillHistory,...data.icons].slice(-6);
     selected=0;
     exportName=name;
@@ -926,6 +943,12 @@ function showChoices() {
 }
 
 el('skill-generate').onclick=generateWithSkill;
+function syncColorControls(){
+  el('detail-color').disabled=!el('use-detail-color').checked;
+  el('detail-color-row').hidden=el('detail-color').disabled;
+  for(const id of ['primary','accent','detail-color']) el(id+'-hex').value=el(id).value.toUpperCase();
+}
+
 el('files').onchange = event => { upload(event.target.files); event.target.value = ''; };
 el('drop').ondragover = event => event.preventDefault();
 el('drop').ondrop = event => { event.preventDefault(); upload(event.dataTransfer.files); };
@@ -940,6 +963,7 @@ el('samples').onclick = async () => {
 };
 style.oninput = event => {
   syncMode();
+  syncColorControls();
   if (event.target === el('mode')) {
     ++generation;
     choices = [];
@@ -965,3 +989,4 @@ el('download').onclick = () => {
   link.click();
 };
 syncMode();
+syncColorControls();
