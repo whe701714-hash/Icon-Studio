@@ -318,7 +318,8 @@ async function inspectBitmap(file, mime) {
       },Math.max(1,Math.round(width*.01))).filter(([left,right]) => right-left >= (bottom-top)*.24 && right-left <= (bottom-top)*2)
         .map(([left,right]) => ({left,right,top,bottom})));
     const isSheet = grid.length >= 3;
-    const regions = isSheet ? grid : [{left:0,right:width,top:0,bottom:height}];
+    const isLabeledIcon = grid.length===1 && rows.some(([top,bottom])=>top>grid[0].bottom && bottom-top<(grid[0].bottom-grid[0].top)*.55);
+    const regions = isSheet || isLabeledIcon ? grid : [{left:0,right:width,top:0,bottom:height}];
     const palette = new Map();
     const widths = [];
     const hues = new Map(), kinds = [];
@@ -327,16 +328,18 @@ async function inspectBitmap(file, mime) {
     for (const {left,right,top,bottom} of regions) {
       let x0=right, y0=bottom, x1=left-1, y1=top-1;
       let dark = 0;
-      const runs = [], surfaceRuns = [], regionColors = new Map();
+      const runs = [], surfaceRuns = [], coloredRuns=[], regionColors = new Map();
       for (let y = top; y < bottom; y++) {
-        let run = 0, surfaceRun = 0;
+        let run = 0, surfaceRun = 0, colorRun=0;
         for (let x = left; x <= right; x++) {
           const i = (y*width+x)*4;
           const visible = x < right && foreground(x,y);
           if (visible) surfaceRun++;
           else if (surfaceRun) {surfaceRuns.push(surfaceRun);surfaceRun=0;}
+          const rgb=[pixels[i],pixels[i+1],pixels[i+2]];
+          if(visible && hueOf(rgb)) colorRun++;
+          else if(colorRun){coloredRuns.push(colorRun);colorRun=0;}
           if (visible) {
-            const rgb = [pixels[i],pixels[i+1],pixels[i+2]];
             const key = rgb.map(n => Math.round(n/24)).join(',');
             const group = palette.get(key) || {count:0,rgb};
             group.count++;
@@ -358,7 +361,9 @@ async function inspectBitmap(file, mime) {
       const box=(x1-x0+1)*(y1-y0+1);
       const broad=surfaceRuns.filter(n=>n>=extent*.23).reduce((a,b)=>a+b,0)/box;
       const density=surfaceRuns.reduce((a,b)=>a+b,0)/box;
-      kinds.push(broad>.34 ? (dark/box>.13 && dark/box<.38 ? 'hybrid':'solid') : density>.51 ? 'hybrid':'line');
+      const colorSurface=coloredRuns.filter(n=>n>=extent*.2).reduce((a,b)=>a+b,0)/box;
+      const outlinedFill=dark/box>.1 && dark/box<.55 && colorSurface>.055;
+      kinds.push(outlinedFill?'hybrid':broad>.34?'solid':density>.51?'hybrid':'line');
       for (const [hue,count] of regionColors) {
         if (count<Math.max(3,box*.009)) continue;
         const prev=hues.get(hue)||{count:0,coverage:0};
@@ -411,9 +416,10 @@ async function inspectBitmap(file, mime) {
       if(inside>=Math.max(3,(right-left)*(bottom-top)*.012)) white++;
     }
     const paletteInfo=rasterPalette(regions,pixels,width,foreground);
-    const singleAccent=!isSheet && singleIconAccent(paletteInfo)?.sharedAccent;
-    const roles = {dark:color(dark),light:color(light),white,emphasis,sharedAccent:sharedAccent?.color || singleAccent || undefined};
-    const patches = isSheet ? regions.slice(0,32).map(region=>{
+    const hybridFill=kind==='hybrid' && darkOutline ? color(accent) : undefined;
+    const singleAccent=!isSheet && !hybridFill && singleIconAccent(paletteInfo)?.sharedAccent;
+    const roles = {dark:color(dark),light:color(light),white,emphasis,hybridFill,sharedAccent:sharedAccent?.color || singleAccent || undefined};
+    const patches = isSheet || isLabeledIcon ? regions.slice(0,32).map(region=>{
       const patch=reconstructRegion(region,pixels,width,foreground,sharedHue,emphasis,primary.rgb);
       const crop=document.createElement('canvas');
       crop.width=patch.width;crop.height=patch.height;
@@ -425,7 +431,7 @@ async function inspectBitmap(file, mime) {
     return {markup, name:file.name, bitmap:true, sampleCount:regions.length, size, linear, kind, sharedHue, sharedCount:shared?.coverage, highlights, roles, patches, paletteInfo,
       primary:color(primary), accent:color(accent), weight:kind!=='solid' ? weight : undefined,
       cap:kind!=='solid' ? 'round' : undefined, join:kind!=='solid' ? 'round' : undefined,
-      padding:isSheet ? 2 : Math.max(0,(1-drawing/Math.max(width,height))*size/2)};
+      padding:isSheet || isLabeledIcon ? 2 : Math.max(0,(1-drawing/Math.max(width,height))*size/2)};
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -617,12 +623,14 @@ function applyReferences(all, failures = [], preferred = activeReference) {
   }
   el('use-accent').checked = items.some(item => item.bitmap && item.linear && item.accent);
   el('use-detail-color').checked=Boolean(referenceRoles?.sharedAccent);
+  if(referenceRoles?.hybridFill) el('accent').value=referenceRoles.hybridFill;
   if (!activeReference.primary) el('primary').value='#252642';
   if (!activeReference.accent) el('accent').value=el('primary').value;
   el('detail-color').value=referenceRoles?.sharedAccent || el('primary').value;
   const labels={line:'线性',solid:'面性',hybrid:'线面结合'};
   const notes=['当前参考图：'+activeReference.name+'。',kind?'识别为'+labels[kind]+'图标。':'轮廓类型待确认。'];
-  if(!referenceRoles?.sharedAccent) notes.push('未检测到可用于生成的独立点缀色。');
+  if(referenceRoles?.hybridFill) notes.push('识别到深色轮廓与独立填充块。');
+  if(!referenceRoles?.sharedAccent && !referenceRoles?.hybridFill) notes.push('未检测到可用于生成的独立点缀色。');
   for(const item of items){
     if(item.sampleCount>1 && item.sharedCount>=item.sampleCount*.6) notes.push(item.sharedHue+'色系为共用色（'+item.sharedCount+'/'+item.sampleCount+' 枚）。');
     for(const accent of item.roles?.emphasis||[]) notes.push(accent.label+(accent.shared?'为共用点缀色':'为局部强调色')+'（'+accent.coverage+'/'+(item.sampleCount||1)+' 枚）。');
@@ -636,7 +644,7 @@ function applyReferences(all, failures = [], preferred = activeReference) {
   if(referenceRoles){
     const entries = [
       ['主体色',el('primary').value], ['暗部色',referenceRoles.dark],
-      ['浅色层',referenceRoles.light], ['疑似反白细节',referenceRoles.white ? '#ffffff' : null],
+      [referenceRoles.hybridFill?'填充色':'浅色层',referenceRoles.hybridFill||referenceRoles.light], ['疑似反白细节',referenceRoles.white ? '#ffffff' : null],
       ...referenceRoles.emphasis.map(item=>[(item.shared?'共用':'局部')+item.label+'点缀',item.color])
     ];
     for(const [label,color] of entries){
@@ -706,7 +714,7 @@ function drawSkill(icon, options) {
     const path=document.createElementNS(ns,'path');
     const outline=layer.role==='body' && layer.fill==='none';
     const detail=options.roles?.sharedAccent || options.accent;
-    const fill=layer.role==='body' && !outline ? options.primary : layer.fill===icon.generatedAccent ? detail : layer.fill;
+    const fill=layer.role==='surface' ? options.accent : layer.role==='body' && !outline ? options.primary : layer.fill===icon.generatedAccent ? detail : layer.fill;
     const stroke=outline && layer.stroke!=='none' ? options.primary : layer.stroke===icon.generatedAccent ? detail : layer.stroke;
     for(const [name,value] of Object.entries({d:layer.d,fill,stroke,
       'stroke-width':layer.width,'stroke-linecap':options.cap,'stroke-linejoin':options.join,
@@ -755,7 +763,7 @@ function draw(icon, mode, options) {
     path.setAttribute('d', d);
     path.setAttribute('fill', mode === 'line' ? 'none' : tone === 'b' ? accent : primary);
     path.setAttribute('fill-rule', 'evenodd');
-    if(mode==='hybrid' && (tone==='b'||paths.length===1)){path.setAttribute('stroke',primary);path.setAttribute('fill',surface === primary ? accent : surface);}
+    if(mode==='hybrid') path.setAttribute('fill',tone==='b'?'none':primary);
     if (mode === 'line' && useAccent && paths.length > 1 && index === paths.length-1) path.setAttribute('stroke', accent);
     group.append(path);
   }
@@ -772,7 +780,13 @@ function draw(icon, mode, options) {
         return {path,area:bounds.width*bounds.height};
       }).sort((a,b)=>b.area-a.area);
       const [body,...rest]=shapes;
-      if(body) body.path.setAttribute('fill',surface);
+      if(body){
+        body.path.setAttribute('fill',mode==='hybrid'?accent:surface);
+        if(mode==='hybrid') body.path.setAttribute('stroke',primary);
+      }
+      if(mode==='hybrid') for(const part of rest){
+        if(part.path.getAttribute('fill')==='none' || part.area===0) part.path.setAttribute('stroke',primary);
+      }
       if(roles?.sharedAccent){
         const detail=rest.find(part=>part.area>body.area*.025 && part.area<body.area*.36);
         detail?.path.setAttribute('fill',roles.sharedAccent);
@@ -808,7 +822,8 @@ function draw(icon, mode, options) {
 
 function settings() {
   const detail=el('use-detail-color').checked ? el('detail-color').value : null;
-  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:{...referenceRoles,sharedAccent:detail},shape:referenceShape,hasReference:Boolean(activeReference),palettes:activeReference?.paletteInfo?.swatches.slice(0,12).map(({color,share})=>({color,share})) || []};
+  const hybridFill=el('mode').value==='hybrid' ? el('accent').value : null;
+  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:{...referenceRoles,sharedAccent:detail,hybridFill},shape:referenceShape,hasReference:Boolean(activeReference),palettes:activeReference?.paletteInfo?.swatches.slice(0,12).map(({color,share})=>({color,share})) || []};
 }
 
 function render() {
@@ -985,6 +1000,8 @@ function showChoices() {
 
 el('skill-generate').onclick=generateWithSkill;
 function syncColorControls(){
+  el('accent-label').textContent=el('mode').value==='hybrid'?'实心填充色':'浅层／辅助色';
+  el('accent-help').textContent=el('mode').value==='hybrid'?'用于闭合色块，轮廓使用主体色':'用于高光、次要面或辅助线';
   el('detail-color').disabled=!el('use-detail-color').checked;
   el('detail-color-row').hidden=el('detail-color').disabled;
   for(const id of ['primary','accent','detail-color']) el(id+'-hex').value=el(id).value.toUpperCase();
