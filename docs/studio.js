@@ -60,7 +60,9 @@ async function inspect(markup, name) {
   const size = viewBox?.[2] && viewBox?.[3] ? Math.max(viewBox[2], viewBox[3]) : Number.parseFloat(root.getAttribute('width')) || 24;
   const shapes = [...root.querySelectorAll('path,rect,circle,ellipse,line,polygon,polyline')].filter(node => !node.closest('defs,clipPath,mask,pattern,symbol'));
   const stroked = shapes.filter(node => value(node, 'stroke', 'none') !== 'none');
-  const linear = stroked.length > 0 && stroked.length >= shapes.length / 2;
+  const fill = shapes.some(node => node.localName !== 'line' && !['none','transparent'].includes(value(node,'fill','#000000')));
+  const kind = stroked.length ? (fill ? 'hybrid':'line') : fill ? 'solid' : null;
+  const linear = kind === 'line';
   const colors = (linear ? stroked : shapes).map(node => hex(value(node, linear ? 'stroke' : 'fill', '#000000'))).filter(Boolean);
   const primary = most(colors);
   const img = image(markup, 128, name);
@@ -81,7 +83,7 @@ async function inspect(markup, name) {
     }
   }
   return {
-    markup, name, size, linear, primary,
+    markup, name, size, linear, kind, primary,
     accent: most(colors.filter(color => color !== primary)),
     complex: Boolean(root.querySelector('linearGradient,radialGradient,pattern,filter,image,style,use')) || new Set(colors).size > 2,
     padding: right < 0 ? null : Math.max(0, (128 - Math.max(right - left + 1, bottom - top + 1)) * size / 256),
@@ -89,6 +91,13 @@ async function inspect(markup, name) {
     cap: most(stroked.map(node => value(node, 'stroke-linecap', 'butt'))),
     join: most(stroked.map(node => value(node, 'stroke-linejoin', 'miter')))
   };
+}
+
+function hueOf([r,g,b]) {
+  const top=Math.max(r,g,b), delta=top-Math.min(r,g,b);
+  if (delta<30 || top<65) return null;
+  const hue=((top===r?(g-b)/delta:top===g?2+(b-r)/delta:4+(r-g)/delta)*60+360)%360;
+  return hue<15||hue>=345?'红':hue<55?'橙':hue<75?'黄':hue<165?'绿':hue<185?'青':hue<255?'蓝':hue<310?'紫':'粉';
 }
 
 async function inspectBitmap(file, mime) {
@@ -104,7 +113,7 @@ async function inspectBitmap(file, mime) {
     img.src = url;
     await img.decode();
     const canvas = document.createElement('canvas');
-    const scale = Math.min(1, 384 / Math.max(img.naturalWidth, img.naturalHeight));
+    const scale = Math.min(1, 768 / Math.max(img.naturalWidth, img.naturalHeight));
     const width = canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
     const height = canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
     const ctx = canvas.getContext('2d');
@@ -146,23 +155,29 @@ async function inspectBitmap(file, mime) {
     const regions = isSheet ? grid : [{left:0,right:width,top:0,bottom:height}];
     const palette = new Map();
     const widths = [];
+    const hues = new Map(), kinds = [];
     let ink = 0, outlines = 0, area = 0, drawing = 0;
     const neutralDark = rgb => Math.max(...rgb) < 150 && Math.max(...rgb)-Math.min(...rgb) < 42;
     for (const {left,right,top,bottom} of regions) {
       let x0=right, y0=bottom, x1=left-1, y1=top-1;
       let dark = 0;
-      const runs = [];
+      const runs = [], surfaceRuns = [], regionColors = new Map();
       for (let y = top; y < bottom; y++) {
-        let run = 0;
+        let run = 0, surfaceRun = 0;
         for (let x = left; x <= right; x++) {
           const i = (y*width+x)*4;
-          if (x < right && foreground(x,y)) {
+          const visible = x < right && foreground(x,y);
+          if (visible) surfaceRun++;
+          else if (surfaceRun) {surfaceRuns.push(surfaceRun);surfaceRun=0;}
+          if (visible) {
             const rgb = [pixels[i],pixels[i+1],pixels[i+2]];
             const key = rgb.map(n => Math.round(n/24)).join(',');
             const group = palette.get(key) || {count:0,rgb};
             group.count++;
             palette.set(key,group);
             ink++;
+            const hue=hueOf(rgb);
+            if (hue) regionColors.set(hue,(regionColors.get(hue)||0)+1);
             x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y);
             if (neutralDark(rgb)) {dark++; run++; continue;}
           }
@@ -174,22 +189,37 @@ async function inspectBitmap(file, mime) {
       if (!extent) continue;
       area += (x1-x0+1)*(y1-y0+1);
       outlines += dark;
+      const box=(x1-x0+1)*(y1-y0+1);
+      const broad=surfaceRuns.filter(n=>n>=extent*.23).reduce((a,b)=>a+b,0)/box;
+      const density=surfaceRuns.reduce((a,b)=>a+b,0)/box;
+      kinds.push(broad>.34 ? (dark/box>.13 && dark/box<.38 ? 'hybrid':'solid') : density>.51 ? 'hybrid':'line');
+      for (const [hue,count] of regionColors) {
+        if (count<Math.max(3,box*.025)) continue;
+        const prev=hues.get(hue)||{count:0,coverage:0};
+        prev.count+=count;prev.coverage++;hues.set(hue,prev);
+      }
       drawing = Math.max(drawing,extent);
       const short = runs.filter(n => n >= 2 && n <= extent*.22).sort((a,b) => a-b);
       if (short.length) widths.push(short[Math.floor(short.length*.35)] * 24 / extent);
     }
     if (!palette.size) throw new Error('未找到可识别的图标轮廓。');
     const ranked = [...palette.values()].sort((a,b) => b.count-a.count);
-    const linear = outlines/ink > (isSheet ? .28 : .44) && outlines/area < .53 && widths.length >= (isSheet ? regions.length*.6 : 1) ? true : undefined;
-    const primary = (linear && ranked.find(item => neutralDark(item.rgb))) || ranked[0];
-    const accent = ranked.find(({rgb,count}) => Math.max(...rgb)-Math.min(...rgb) > (isSheet ? 95 : 55) && distance(rgb,primary.rgb) > 70 && count >= Math.max(3,ink*(isSheet ? .002 : .007)))
-      || (!linear && ranked.find(item => distance(item.rgb,primary.rgb) > 70 && item.count > primary.count*.15));
+    const kind=most(kinds)||'solid';
+    const linear=kind==='line';
+    const hueRanks=[...hues].sort((a,b)=>b[1].coverage-a[1].coverage||b[1].count-a[1].count);
+    const [sharedHue, shared]=hueRanks[0]||[];
+    const tones=ranked.filter(item=>hueOf(item.rgb)===sharedHue);
+    const darkOutline=kind!=='solid' && outlines/ink>.28;
+    const primary=(darkOutline&&ranked.find(item=>neutralDark(item.rgb)))||tones[0]||ranked[0];
+    const accent=darkOutline ? ranked.find(item=>hueOf(item.rgb)) :
+      tones.find(item=>distance(item.rgb,primary.rgb)>60 && item.count>=Math.max(3,primary.count*.025));
+    const highlights=hueRanks.slice(1).filter(([,v])=>v.coverage<regions.length*.6 && v.count>=ink*.025);
     const color = item => item && '#' + item.rgb.map(n => n.toString(16).padStart(2,'0')).join('');
     const size = 24;
     const weight = widths.sort((a,b) => a-b)[Math.floor(widths.length/2)];
-    return {markup, name:file.name, bitmap:true, sampleCount:isSheet ? grid.length : 1, size, linear,
-      primary:color(primary), accent:color(accent), weight:linear ? weight : undefined,
-      cap:linear ? 'round' : undefined, join:linear ? 'round' : undefined,
+    return {markup, name:file.name, bitmap:true, sampleCount:regions.length, size, linear, kind, sharedHue, sharedCount:shared?.coverage, highlights,
+      primary:color(primary), accent:color(accent), weight:kind!=='solid' ? weight : undefined,
+      cap:kind!=='solid' ? 'round' : undefined, join:kind!=='solid' ? 'round' : undefined,
       padding:isSheet ? 2 : Math.max(0,(1-drawing/Math.max(width,height))*size/2)};
   } finally {
     URL.revokeObjectURL(url);
@@ -205,8 +235,9 @@ function setNumber(id, number) {
 function syncMode() {
   const linear = el('mode').value === 'line';
   document.querySelectorAll('.line-control').forEach(node => {
-    node.hidden = !linear;
-    node.querySelector('input,select').disabled = !linear;
+    const enabled=linear || (el('mode').value==='hybrid' && !node.classList.contains('accent-toggle'));
+    node.hidden=!enabled;
+    node.querySelector('input,select').disabled=!enabled;
   });
   document.querySelector('.tone-control').hidden = linear && !el('use-accent').checked;
 }
@@ -236,12 +267,12 @@ function applyReferences(items, failures = []) {
     render();
     return;
   }
-  const vectors = items.filter(item => !item.bitmap);
-  const linear = most(vectors.map(item => item.linear)) ?? most(items.map(item => item.linear).filter(item => item != null)) ?? (el('mode').value === 'line');
-  const family = items.filter(item => item.bitmap || item.linear === linear);
-  const size = most(vectors.filter(item => item.linear === linear).map(item => item.size)) ?? (+el('size').value || 24);
-  const previousMode = el('mode').value;
-  el('mode').value = linear ? 'line' : 'duotone';
+  const kind=most(items.map(item=>item.kind).filter(Boolean));
+  const linear=kind==='line';
+  const family=items.filter(item=>item.kind===kind);
+  const size=most(family.filter(item=>!item.bitmap).map(item=>item.size)) || +el('size').value || 24;
+  const previousMode=el('mode').value;
+  if(kind) el('mode').value=kind==='solid'?'duotone':kind;
   setNumber('size', Math.round(size));
   setNumber('padding', most(family.map(item => item.padding == null ? null : Math.round(item.padding / item.size * size * 2) / 2).filter(x => x !== null)));
   setNumber('weight', most(family.map(item => item.weight / item.size * size).filter(Number.isFinite)));
@@ -250,12 +281,19 @@ function applyReferences(items, failures = []) {
     if (v && (el(key).type === 'color' || [...el(key).options].some(option => option.value === v))) el(key).value = v;
   }
   el('use-accent').checked = items.some(item => item.bitmap && item.linear && item.accent);
-  const notes = [items.length + ' 张参考已分析。'];
+  if (!linear && family.every(item=>!item.accent)) el('accent').value=el('primary').value;
+  const labels={line:'线性',solid:'面性',hybrid:'线面结合'};
+  const notes=[kind?'识别为'+labels[kind]+'图标。':'轮廓类型待确认。'];
+  for(const item of items){
+    if(item.sampleCount>1 && item.sharedCount>=item.sampleCount*.6) notes.push(item.sharedHue+'色系为共用色（'+item.sharedCount+'/'+item.sampleCount+' 枚）。');
+    for(const [hue,stats] of item.highlights||[]) notes.push(hue+'色为局部强调色（'+stats.coverage+'/'+item.sampleCount+' 枚）。');
+  }
   const sheets = items.filter(item => item.sampleCount > 1);
   if (sheets.length) notes.push('截图中识别到 ' + sheets.reduce((total,item) => total + item.sampleCount,0) + ' 个图标区域，已排除分离的文字标签。');
   if (items.some(item => item.bitmap)) notes.push('位图参数为视觉估算，请确认轮廓、线宽与配色。');
   if (family.length !== items.length || new Set(family.map(x => x.weight)).size > 1 || new Set(family.map(x => x.primary)).size > 1) notes.push('样本存在风格差异，请确认下方规格。');
-  if (items.some(x => x.complex) || (!linear && family.every(x => !x.accent))) notes.push('复杂效果或单色填充将以当前生成规格近似。');
+  if (kind==='solid' && family.some(x=>x.accent)) notes.push('生成采用同色深浅配色。');
+  if (items.some(x=>x.complex)) notes.push('复杂光影和渐变以当前生成规格近似。');
   el('analysis').textContent = [...notes, ...failures].join(' ');
   syncMode();
   if (previousMode !== el('mode').value && el('name').value.trim()) generate();
@@ -310,6 +348,7 @@ function draw(icon, mode, options) {
     path.setAttribute('d', d);
     path.setAttribute('fill', mode === 'line' ? 'none' : tone === 'b' ? accent : primary);
     path.setAttribute('fill-rule', 'evenodd');
+    if(mode==='hybrid' && (tone==='b'||paths.length===1)){path.setAttribute('stroke',primary);path.setAttribute('fill',accent);}
     if (mode === 'line' && useAccent && paths.length > 1 && index === paths.length-1) path.setAttribute('stroke', accent);
     group.append(path);
   }
@@ -319,12 +358,12 @@ function draw(icon, mode, options) {
   document.body.append(host);
   let box;
   try { box = group.getBBox(); } finally { host.remove(); }
-  const available = size - 2 * padding - (mode === 'line' ? weight : 0);
+  const available = size - 2 * padding - (mode === 'duotone' ? 0 : weight);
   if (available <= 0 || !Math.max(box.width, box.height)) throw new Error('画板太小，请减小留白或线宽。');
   const scale = available / Math.max(box.width, box.height);
   group.setAttribute('transform', 'translate(' + size / 2 + ' ' + size / 2 + ') scale(' + scale + ') translate(' + (-box.x - box.width / 2) + ' ' + (-box.y - box.height / 2) + ')');
-  if (mode === 'line') {
-    group.setAttribute('stroke', primary);
+  if (mode !== 'duotone') {
+    if(mode==='line') group.setAttribute('stroke', primary);
     group.setAttribute('stroke-width', weight / scale);
     group.setAttribute('stroke-linecap', cap);
     group.setAttribute('stroke-linejoin', join);
@@ -388,7 +427,7 @@ async function generate() {
   const mode = el('mode').value;
   el('result').textContent = '正在匹配图标结构…';
   try {
-    const data = await catalog(mode);
+    const data = await catalog(mode==='hybrid'?'duotone':mode);
     if (current !== generation) return;
     choices = rank(data.filter(icon => mode === 'line' ? Object.values(icon.w || {}).some(x => x?.length) : icon.layers?.length), name, el('purpose').value);
     exportName = name;
