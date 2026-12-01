@@ -14,3 +14,8 @@ dialog{border:0;border-radius:18px;width:min(590px,calc(100vw - 30px));max-heigh
 @media(max-width:610px){#nav{height:auto;min-height:80px;grid-template-columns:1fr;gap:5px;padding-block:8px}#nav nav{overflow:auto;gap:17px}.workbar{height:51px}.workspace{height:calc(100dvh - 131px)}.hero{height:690px;margin-inline:10px}.hero-title{top:27%;width:94%}.hero-title h1{font-size:clamp(49px,13vw,75px);margin-block:18px}.art-0{left:6%;top:7%}.art-1{right:7%;top:8%}.art-2{top:auto;bottom:24%;left:4%}.art-3{top:auto;bottom:23%;right:3%}.art-4{bottom:12%;left:26%;--size:60px}.art-5{bottom:11%;right:25%;--size:58px}.art>span{font-size:8px}.gallery-controls{flex-wrap:wrap}.project-status{display:none}.command{width:calc(100% - 14px);padding:8px}.command-entry{flex-wrap:wrap}.command-entry input{min-width:65%}.canvas-body{padding-inline:9px}.detail-icons{grid-template-columns:repeat(3,1fr)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
+
+@media (prefers-reduced-motion: no-preference) {
+  .kubai-icon { transition: translate 160ms ease; }
+  .kubai-icon:hover { translate: 0 -2px; }
+}
