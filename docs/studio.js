@@ -15,6 +15,10 @@ let activeReference = null;
 let accentOverride = false;
 let otherAccents = [];
 const accentEdits = new WeakMap();
+const manualPalette = {state:null,undo:[]};
+let paletteHistory = manualPalette;
+let paletteLast = null;
+let paletteGroup = null;
 let referenceRoles = null;
 let referenceShape = null;
 let skillHistory = [];
@@ -590,7 +594,10 @@ function showPalette(items) {
       const color=document.createElement('i');
       color.style.backgroundColor=swatch.color;
       chip.append(color,document.createTextNode(swatch.color.toUpperCase()+(swatch.share != null?' '+swatch.share+'%':'')));
-      list.append(chip);
+      const pair=document.createElement('span');
+      pair.className='swatch-actions';
+      pair.append(chip,copyButton(()=>swatch.color,'复制参考色 '+swatch.color));
+      list.append(pair);
     }
     entry.append(list);
     if(info.complex||info.lowConfidence||swatches.length>20){
@@ -607,6 +614,9 @@ function applyReferences(all, failures = [], preferred = activeReference) {
   const previousReference=activeReference;
   references=all;
   activeReference=all.includes(preferred)?preferred:all.at(-1) || null;
+  if(activeReference && !accentEdits.has(activeReference)) accentEdits.set(activeReference,{state:null,undo:[]});
+  paletteHistory=activeReference?accentEdits.get(activeReference):manualPalette;
+  paletteGroup=null;
   const items=activeReference ? [activeReference] : [];
   if(previousReference!==activeReference){
     accentOverride=false;
@@ -635,7 +645,13 @@ function applyReferences(all, failures = [], preferred = activeReference) {
   rolesPanel.hidden=true;
   showLayers(items);
   showPalette(items);
-  if(!items.length){el('use-detail-color').checked=false;syncColorControls();}
+  if(!items.length){
+    el('use-detail-color').checked=false;
+    otherAccents=[];
+    if(paletteHistory.state) restorePalette(paletteHistory.state);
+    paletteLast=paletteSnapshot();
+    syncColorControls();
+  }
   el('refs').replaceChildren(...all.map(item => {
     const {markup, name} = item;
     const tile = document.createElement('span');
@@ -689,13 +705,8 @@ function applyReferences(all, failures = [], preferred = activeReference) {
   if (!activeReference.primary) el('primary').value='#252642';
   if (!activeReference.accent) el('accent').value=el('primary').value;
   el('detail-color').value=referenceRoles?.sharedAccent || el('primary').value;
-  const saved=accentEdits.get(activeReference);
-  if(saved){
-    accentOverride=true;
-    el('use-detail-color').checked=saved.enabled;
-    el('detail-color').value=saved.first;
-    otherAccents=[...saved.others];
-  }
+  if(paletteHistory.state) restorePalette(paletteHistory.state);
+  paletteLast=paletteSnapshot();
   const labels={line:'线性',solid:'面性',hybrid:'线面结合'};
   const notes=['当前参考图：'+activeReference.name+'。',kind?'识别为'+labels[kind]+'图标。':'轮廓类型待确认。'];
   if(referenceRoles?.hybridFill) notes.push('识别到深色轮廓与独立填充块。');
@@ -1145,6 +1156,7 @@ async function generateWithSkill() {
     if(detected && !accentOverride){
       el('use-detail-color').checked=true;
       el('detail-color').value=detected;
+      recordPalette();
       syncColorControls();
     }
     const used=applied.roles.accentColors.length?applied.roles.accentColors:detected?[detected]:[];
@@ -1184,11 +1196,41 @@ function showChoices() {
 }
 
 el('skill-generate').onclick=generateWithSkill;
-function saveAccentEdits(){
+function paletteSnapshot(){
+  return {
+    primary:el('primary').value, auxiliary:el('accent').value,
+    twoTone:el('use-accent').checked, enabled:el('use-detail-color').checked,
+    first:el('detail-color').value, others:[...otherAccents], override:accentOverride
+  };
+}
+
+function restorePalette(state){
+  el('primary').value=state.primary;
+  el('accent').value=state.auxiliary;
+  el('use-accent').checked=state.twoTone;
+  el('use-detail-color').checked=state.enabled;
+  el('detail-color').value=state.first;
+  otherAccents=[...state.others];
+  accentOverride=state.override;
+}
+
+function recordPalette(group=null){
+  const next=paletteSnapshot();
+  if(paletteLast && JSON.stringify(paletteLast)!==JSON.stringify(next)){
+    if(!group || group!==paletteGroup){
+      paletteHistory.undo.push(paletteLast);
+      if(paletteHistory.undo.length>30) paletteHistory.undo.shift();
+    }
+    paletteLast=next;
+    paletteHistory.state=next;
+  }
+  paletteGroup=group;
+  el('palette-undo').disabled=!paletteHistory.undo.length;
+}
+
+function saveAccentEdits(group=null){
   accentOverride=true;
-  if(activeReference) accentEdits.set(activeReference,{
-    enabled:el('use-detail-color').checked,first:el('detail-color').value,others:[...otherAccents]
-  });
+  recordPalette(group);
 }
 
 function changeAccentPalette(){
@@ -1196,6 +1238,42 @@ function changeAccentPalette(){
   syncColorControls();
   refreshCandidateImages();
   render();
+}
+
+async function copyColor(color){
+  const text=color.toUpperCase();
+  try{
+    await navigator.clipboard.writeText(text);
+    el('color-action-status').textContent='已复制 '+text;
+  }catch{
+    const field=document.createElement('textarea');
+    field.value=text;
+    field.readOnly=true;
+    field.style.cssText='position:fixed;opacity:0;left:0;top:0';
+    const previous=document.activeElement;
+    document.body.append(field);
+    field.select();
+    let ok=false;
+    try{ok=document.execCommand('copy');}catch{}
+    field.remove();
+    previous?.focus();
+    el('color-action-status').textContent=ok?'已复制 '+text:'复制失败。色值为 '+text;
+  }
+}
+
+function copyButton(read,label){
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='secondary color-copy';
+  button.textContent='复制';
+  button.setAttribute('aria-label',label);
+  button.onclick=()=>copyColor(read());
+  return button;
+}
+
+function parseColor(text){
+  const value=text.trim();
+  return /^#?[0-9a-f]{6}$/i.test(value)?('#'+value.replace(/^#/,'')).toLowerCase():null;
 }
 
 function addManualAccent(color){
@@ -1220,24 +1298,46 @@ function renderAccentEditor(){
     input.type='color';
     input.value=value;
     input.setAttribute('aria-label','修改点缀色 '+(index+2));
-    input.oninput=event=>{
-      event.stopPropagation();
-      otherAccents[index]=input.value;
-      text.textContent=input.value.toUpperCase();
-      saveAccentEdits();
+    const text=document.createElement('input');
+    text.type='text';
+    text.maxLength=7;
+    text.className='hex-field';
+    text.setAttribute('aria-label','修改点缀色 '+(index+2)+' HEX');
+    text.value=value.toUpperCase();
+    const group='extra-'+index;
+    const update=(color)=>{
+      input.value=color;
+      otherAccents[index]=color;
+      saveAccentEdits(group);
       refreshCandidateImages();
       render();
     };
-    input.onchange=event=>event.stopPropagation();
-    const text=document.createElement('span');
-    text.textContent=value.toUpperCase();
+    input.oninput=event=>{
+      event.stopPropagation();
+      text.value=input.value.toUpperCase();
+      update(input.value);
+    };
+    input.onchange=event=>{event.stopPropagation();paletteGroup=null;};
+    text.oninput=event=>{
+      event.stopPropagation();
+      const color=parseColor(text.value);
+      if(color) update(color);
+    };
+    text.onchange=event=>{
+      event.stopPropagation();
+      const color=parseColor(text.value);
+      text.value=(color||otherAccents[index]).toUpperCase();
+      if(!color) el('accent-feedback').textContent='请输入 6 位 HEX 色值。';
+      else if(color!==otherAccents[index]) update(color);
+      paletteGroup=null;
+    };
     const remove=document.createElement('button');
     remove.type='button';
     remove.className='secondary';
     remove.textContent='删除';
     remove.setAttribute('aria-label','删除点缀色 '+value);
     remove.onclick=()=>{otherAccents.splice(index,1);changeAccentPalette();};
-    row.append(input,text,remove);
+    row.append(input,text,copyButton(()=>otherAccents[index],'复制点缀色 '+(index+2)),remove);
     return row;
   }));
   el('accent-extra').hidden=!enabled;
@@ -1252,6 +1352,7 @@ function syncColorControls(){
   el('detail-color-row').hidden=el('detail-color').disabled;
   for(const id of ['primary','accent']) el(id+'-hex').value=el(id).value.toUpperCase();
   renderAccentEditor();
+  el('palette-undo').disabled=!paletteHistory.undo.length;
 }
 
 el('files').onchange = event => { upload(event.target.files); event.target.value = ''; };
@@ -1266,14 +1367,52 @@ el('samples').onclick = async () => {
     if (version === requestVersion) applyReferences(samples);
   } catch (error) { if (version === requestVersion) el('analysis').textContent = error.message; }
 };
-style.oninput = event => {
-  if(['use-detail-color','detail-color'].includes(event.target.id)) saveAccentEdits();
-  if(event.target.id==='accent-primary-hex') return;
+const paletteInputs=['primary','accent','detail-color','use-accent','use-detail-color'];
+const hexInputs={'primary-hex':'primary','accent-hex':'accent','accent-primary-hex':'detail-color'};
+style.oninput=event=>{
+  const id=event.target.id;
+  if(Object.hasOwn(hexInputs,id)){
+    const value=parseColor(event.target.value);
+    if(!value)return;
+    const target=hexInputs[id];
+    el(target).value=value;
+    if(target==='detail-color') saveAccentEdits(id);
+    else recordPalette(id);
+  }else{
+    if(id==='use-detail-color'||id==='detail-color') saveAccentEdits(id);
+    else if(paletteInputs.includes(id)) recordPalette(id);
+    syncMode();
+    syncColorControls();
+  }
+  refreshCandidateImages();
+  render();
+};
+style.onchange=event=>{
+  const id=event.target.id;
+  if(Object.hasOwn(hexInputs,id)){
+    const color=parseColor(event.target.value);
+    if(color && color!==el(hexInputs[id]).value) style.oninput(event);
+    event.target.value=el(hexInputs[id]).value.toUpperCase();
+    el('accent-feedback').textContent=color?'':'请输入 6 位 HEX 色值。';
+  }
+  if(Object.hasOwn(hexInputs,id)||paletteInputs.includes(id)) paletteGroup=null;
+};
+el('palette-undo').onclick=()=>{
+  const state=paletteHistory.undo.pop();
+  if(!state)return;
+  restorePalette(state);
+  paletteLast=paletteSnapshot();
+  paletteHistory.state=paletteLast;
+  paletteGroup=null;
   syncMode();
   syncColorControls();
   refreshCandidateImages();
   render();
+  el('color-action-status').textContent='已撤回上一步配色修改';
 };
+for(const id of ['primary','accent','detail-color']){
+  el('copy-'+id).onclick=()=>copyColor(el(id).value);
+}
 el('accent-remove-first').onclick=()=>{
   if(otherAccents.length) el('detail-color').value=otherAccents.shift();
   else el('use-detail-color').checked=false;
@@ -1291,24 +1430,6 @@ el('accent-add').onclick=()=>{
   addManualAccent(color.startsWith('#')?color:'#'+color);
   field.value='';
 };
-el('accent-primary-hex').oninput=event=>{
-  const value=event.target.value.trim();
-  if(!/^#?[0-9a-f]{6}$/i.test(value)) return;
-  el('detail-color').value=value.startsWith('#')?value:'#'+value;
-  saveAccentEdits();
-  refreshCandidateImages();
-  render();
-};
-el('accent-primary-hex').onchange=event=>{
-  const value=event.target.value.trim();
-  if(!/^#?[0-9a-f]{6}$/i.test(value)){
-    renderAccentEditor();
-    el('accent-feedback').textContent='请输入 6 位 HEX 色值。';
-    return;
-  }
-  el('detail-color').value=value.startsWith('#')?value:'#'+value;
-  changeAccentPalette();
-};
 el('request').onsubmit = event => { event.preventDefault(); generate(true); };
 el('theme').onclick = () => {
   const dark = el('preview').classList.toggle('dark');
@@ -1324,3 +1445,4 @@ el('download').onclick = () => {
 };
 syncMode();
 syncColorControls();
+paletteLast=paletteSnapshot();

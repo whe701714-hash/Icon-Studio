@@ -17,3 +17,5 @@
 .reference-select{display:grid;place-items:center;min-width:36px;min-height:36px;padding:4px;background:transparent}.reference-select[aria-pressed=true]{background:#eee9ff;outline:1px solid #6344e5}
 
 .accent-spread{grid-column:1/-1;display:grid;gap:6px}.accent-item{display:flex;gap:8px;align-items:center}.accent-item input[type=color]{width:42px}.accent-item button{flex-shrink:0}.color-field input[type=text]{height:34px;padding:3px 5px;font-family:ui-monospace,monospace}.palette-analysis .roles button{display:inline-flex;align-items:center;gap:5px;background:#f5f4fa;font-size:.8rem;padding:4px 7px}.palette-analysis .roles button:hover{background:#eae5ff}
+
+.palette-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.color-field{grid-template-columns:42px minmax(0,1fr) auto}.color-copy{padding:5px 8px;font-size:.85rem}.accent-item .hex-field{min-width:0;max-width:9rem;font-family:ui-monospace,monospace}.palette-analysis .roles .swatch-actions{gap:2px;padding:0}.swatch-actions .color-copy{border-left:1px solid #e4e3ef}
