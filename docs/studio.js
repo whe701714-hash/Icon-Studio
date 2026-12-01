@@ -12,6 +12,9 @@ const aliases = {
 };
 let references = [];
 let referenceRoles = null;
+let referenceShape = null;
+let batch = 0;
+let lastQuery = '';
 let choices = [];
 let selected = 0;
 let svg = '';
@@ -382,6 +385,14 @@ function showLayers(items) {
 
 function applyReferences(items, failures = []) {
   references = items;
+  const samples=items.flatMap(item=>item.patches||[]);
+  const ratios=samples.map(item=>item.width/item.height).sort((a,b)=>a-b);
+  referenceShape=ratios.length ? {
+    aspect:Math.min(1.22,Math.max(.82,ratios[Math.floor(ratios.length/2)])),
+    layered:samples.filter(item=>item.groups.some(([role,paths])=>role==='highlight'&&paths.length)).length>samples.length/2
+  } : null;
+  batch=0;
+  lastQuery='';
   referenceRoles = [...items].filter(item=>item.roles).sort((a,b)=>b.sampleCount-a.sampleCount)[0]?.roles || null;
   const rolesPanel=el('roles');
   rolesPanel.replaceChildren();
@@ -456,7 +467,7 @@ function applyReferences(items, failures = []) {
   }
   el('analysis').textContent = [...notes, ...failures].join(' ');
   syncMode();
-  if (previousMode !== el('mode').value && el('name').value.trim()) generate();
+  if (el('name').value.trim() && (choices.length || previousMode !== el('mode').value)) generate();
   else render();
 }
 
@@ -492,10 +503,17 @@ function catalog(mode) {
   return catalogs.get(mode);
 }
 
+const gameConcepts=[
+  {name:'controller-original',zh:'双握柄手柄',body:'M7 6h10q3 0 4 4l1 6q.4 3-2 3-1.2 0-2.2-1l-2.6-2.6H8.8L6.2 18Q3 21 2 17l1-7q1-4 4-4Z', lines:['M6 10h5m-2.5-2.5v5','M16 10h.1m3 2h.1'], cut:'M6 9h2V7.5h1.5V9H11v1.5H9.5V12H8v-1.5H6ZM15.5 10a1 1 0 1 0 2 0 1 1 0 0 0-2 0ZM18 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0Z'},
+  {name:'handheld-original',zh:'横屏掌机',body:'M5 5h14a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z',lines:['M8 8h8v8H8Z','M4 12h2m12 0h2'],cut:'M8 8h8v8H8ZM4 11h2v2H4Zm14 0h2v2h-2Z'},
+  {name:'arcade-original',zh:'街机摇杆',body:'M5 13h14l3 5v2H2v-2ZM10.5 7h3v6h-3Z M12 2a3 3 0 1 0 .01 0Z',lines:['M6 17h.1m12 0h.1'],cut:'M5 16h3v2H5Zm11 0h3v2h-3Z'},
+  {name:'cabinet-original',zh:'立式街机',body:'M7 2h10l2 13v7H5v-7Z',lines:['M8 6h8v6H8Z','M8 16h4m3 0h1'],cut:'M8 6h8v6H8ZM8 15h4v2H8Zm7 0h2v2h-2Z'}
+];
+
 function draw(icon, mode, options) {
   const {size, weight, padding, cap, join, primary, accent, useAccent} = options;
-  const base = mode === 'line' ? 24 : 16;
-  const paths = mode === 'line'
+  const base = icon.body || mode === 'line' ? 24 : 16;
+  const paths = icon.body ? (mode==='line' ? [{d:icon.body},...icon.lines.map(d=>({d}))] : [{d:icon.body+' '+icon.cut}]) : mode === 'line'
     ? (icon.w[weight * base / size] || icon.w['2'] || Object.values(icon.w).find(Boolean)).map(d => ({d}))
     : icon.layers;
   const root = document.createElementNS(ns, 'svg');
@@ -503,7 +521,7 @@ function draw(icon, mode, options) {
   root.setAttribute('viewBox', '0 0 ' + size + ' ' + size);
   let surface = primary;
   const roles = options.roles;
-  if(mode==='duotone' && roles?.dark && roles.light){
+  if(mode!=='line' && roles?.dark && roles.light){
     const defs=document.createElementNS(ns,'defs');
     const gradient=document.createElementNS(ns,'linearGradient');
     gradient.id='surface';
@@ -519,14 +537,16 @@ function draw(icon, mode, options) {
     root.append(defs);
     surface='url(#surface)';
   }
+  const container = document.createElementNS(ns, 'g');
+  root.append(container);
   const group = document.createElementNS(ns, 'g');
-  root.append(group);
+  container.append(group);
   for (const [index, {d, tone}] of paths.entries()) {
     const path = document.createElementNS(ns, 'path');
     path.setAttribute('d', d);
     path.setAttribute('fill', mode === 'line' ? 'none' : tone === 'b' ? accent : surface);
     path.setAttribute('fill-rule', 'evenodd');
-    if(mode==='hybrid' && (tone==='b'||paths.length===1)){path.setAttribute('stroke',primary);path.setAttribute('fill',accent);}
+    if(mode==='hybrid' && (tone==='b'||paths.length===1)){path.setAttribute('stroke',primary);path.setAttribute('fill',surface === primary ? accent : surface);}
     if (mode === 'line' && useAccent && paths.length > 1 && index === paths.length-1) path.setAttribute('stroke', accent);
     group.append(path);
   }
@@ -536,10 +556,24 @@ function draw(icon, mode, options) {
   document.body.append(host);
   let box;
   try { box = group.getBBox(); } finally { host.remove(); }
-  const available = size - 2 * padding - (mode === 'duotone' ? 0 : weight);
+  const margin = icon.frame ? size*.19 : padding;
+  const available = size - 2 * margin - (mode === 'duotone' ? 0 : weight);
   if (available <= 0 || !Math.max(box.width, box.height)) throw new Error('画板太小，请减小留白或线宽。');
-  const scale = available / Math.max(box.width, box.height);
-  group.setAttribute('transform', 'translate(' + size / 2 + ' ' + size / 2 + ') scale(' + scale + ') translate(' + (-box.x - box.width / 2) + ' ' + (-box.y - box.height / 2) + ')');
+  const aspect = options.shape?.aspect || 1;
+  const scale = available / Math.max(box.width*aspect,box.height);
+  group.setAttribute('transform','translate('+size/2+' '+size/2+') scale('+scale*aspect+' '+scale+') translate('+(-box.x-box.width/2)+' '+(-box.y-box.height/2)+')');
+  if(icon.frame){
+    const circle=icon.frame==='circle';
+    const edge=document.createElementNS(ns,circle?'circle':'rect');
+    const inset=Math.max(1,padding,weight/2);
+    const extent=size-inset*2;
+    if(circle){edge.setAttribute('cx',size/2);edge.setAttribute('cy',size/2);edge.setAttribute('r',extent/2);}
+    else{edge.setAttribute('x',inset);edge.setAttribute('y',inset);edge.setAttribute('width',extent);edge.setAttribute('height',extent);edge.setAttribute('rx',extent*.23);}
+    edge.setAttribute('fill',mode==='line'?'none':accent);
+    edge.setAttribute('stroke',primary);
+    edge.setAttribute('stroke-width',mode==='duotone'?size*.035:weight*.65);
+    container.prepend(edge);
+  }
   if (mode !== 'duotone') {
     if(mode==='line') group.setAttribute('stroke', primary);
     group.setAttribute('stroke-width', weight / scale);
@@ -550,7 +584,7 @@ function draw(icon, mode, options) {
 }
 
 function settings() {
-  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:referenceRoles};
+  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:referenceRoles,shape:referenceShape};
 }
 
 function render() {
@@ -589,7 +623,30 @@ function rank(data, name, purpose) {
       query.length > 1 && word.includes(query) ? 50 :
       contextual.includes(word) || (word.length >= 3 && context.split(/[-,，。/]+/).includes(word)) ? 25 : 0));
     return {icon, score};
-  }).filter(item => item.score > 0).sort((a, b) => b.score - a.score).slice(0, 6).map(item => item.icon);
+  }).filter(item => item.score > 0).sort((a, b) => b.score - a.score).slice(0, 12).map(item => item.icon);
+}
+
+function concepts(data,name,purpose,mode,offset,shape) {
+  const gaming=/游戏|手柄|街机|掌机|摇杆|\b(game|gaming|gamepad|joystick|arcade)\b/i.test(name+' '+purpose);
+  const matched=rank(data,name,purpose);
+  const available=gaming?[...gameConcepts,...matched]:matched;
+  if(!available.length)return [];
+  const originals=available.filter(icon=>!/(?:-off|-plus|-minus|-check|-x)$/.test(icon.name));
+  const candidates=originals.length?originals:available;
+  const expanded=[...candidates,...candidates.slice(0,3).map(icon=>({...icon,frame:'rounded',zh:(icon.zh||icon.name)+' · 圆角底框'})),...candidates.slice(0,3).map(icon=>({...icon,frame:'circle',zh:(icon.zh||icon.name)+' · 圆框'}))];
+  const start=(offset+(shape?.layered&&mode!=='line'?1:0))%expanded.length;
+  return Array.from({length:Math.min(4,expanded.length)},(_,i)=>expanded[(start+i)%expanded.length]);
+}
+
+function refreshCandidateImages(){
+  const opts=settings();
+  for(const [i,button] of [...el('candidates').children].entries()){
+    const label=choices[i]?.zh||choices[i]?.name;
+    const caption=document.createElement('span');
+    caption.textContent=label;
+    try{button.replaceChildren(image(draw(choices[i],el('mode').value,opts),32,''),caption);}
+    catch{button.replaceChildren(caption);}
+  }
 }
 
 let generation = 0;
@@ -598,16 +655,20 @@ async function generate() {
   choices = [];
   selected = 0;
   el('candidates').replaceChildren();
+  el('regenerate').disabled=true;
   const name = el('name').value.trim();
   render();
   if (!name) { el('result').textContent = '请输入图标名称。'; return; }
   if (!style.reportValidity()) return;
+  const key=name+'\n'+el('purpose').value+'\n'+el('mode').value;
+  if(lastQuery!==key){batch=0;lastQuery=key;}
   const mode = el('mode').value;
   el('result').textContent = '正在匹配图标结构…';
   try {
     const data = await catalog(mode==='hybrid'?'duotone':mode);
     if (current !== generation) return;
-    choices = rank(data.filter(icon => mode === 'line' ? Object.values(icon.w || {}).some(x => x?.length) : icon.layers?.length), name, el('purpose').value);
+    choices = concepts(data.filter(icon => mode === 'line' ? Object.values(icon.w || {}).some(x => x?.length) : icon.layers?.length),name,el('purpose').value,mode,batch,referenceShape);
+    el('regenerate').disabled=!choices.length;
     exportName = name;
     el('result').textContent = choices.length ? '请选择构形。预览中每列最后一枚为生成结果。' : '未找到接近的构形，请尝试更常见的功能名称或英文关键词。';
     el('candidates').replaceChildren(...choices.map((icon, index) => {
@@ -623,6 +684,7 @@ async function generate() {
       };
       return button;
     }));
+    refreshCandidateImages();
     render();
   } catch (error) {
     if (current === generation) el('result').textContent = error.message;
@@ -649,9 +711,11 @@ style.oninput = event => {
     el('candidates').replaceChildren();
     if (el('name').value.trim()) { generate(); return; }
   }
+  refreshCandidateImages();
   render();
 };
-el('request').onsubmit = event => { event.preventDefault(); generate(); };
+el('request').onsubmit = event => { event.preventDefault(); batch=0; generate(); };
+el('regenerate').onclick = () => {batch+=4;generate();};
 el('theme').onclick = () => {
   const dark = el('preview').classList.toggle('dark');
   el('theme').setAttribute('aria-pressed', String(dark));

@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
-<link rel="stylesheet" href="./studio.css?v=layer-inspector">
+<link rel="stylesheet" href="./studio.css?v=concepts">
 <header><span class="brand"><b>✳</b> Icon Studio</span><a href="https://github.com/whe701714-hash/Icon-Studio">GitHub</a></header>
 <main>
 <section class="intro"><h1>给你的图标集，<br>补画下一枚。</h1><p>上传同一套图标作为参考，确认风格，再输入你要表达的功能。</p></section>
@@ -33,7 +33,7 @@
 <form id="request">
 <label>图标名称<input id="name" required maxlength="80" placeholder="例如 归档"></label>
 <label>动作或用途 <small>可选</small><textarea id="purpose" maxlength="240" placeholder="例如 将记录移出当前列表并保留"></textarea></label>
-<button class="primary">生成图标</button>
+<div class="toolbar"><button class="primary">生成图标</button><button class="secondary" type="button" id="regenerate" disabled>换一组款式</button></div>
 </form>
 <p id="result" role="status">生成的 SVG 将显示在这里。</p>
 <div id="candidates" class="tiles"></div>
@@ -43,5 +43,5 @@
 </div>
 </main>
 <footer>图标几何来自 <a href="https://github.com/kubai087/kubai-icons">Kubai Icons</a> · <a href="./KUBAI-LICENSE.txt">MIT 许可</a></footer>
-<script type="module" src="./studio.js?v=layer-inspector"></script>
+<script type="module" src="./studio.js?v=concepts"></script>
 </html>
