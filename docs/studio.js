@@ -59,6 +59,41 @@ function hex(color) {
   return /^#[0-9a-f]{6}$/i.test(context.fillStyle) ? context.fillStyle : null;
 }
 
+function svgPalette(root, shapes) {
+  const paints=new Map();
+  const add=(raw,currentColor)=>{
+    const color=hex(raw==='currentColor'?currentColor:raw);
+    if(color) paints.set(color,(paints.get(color)||0)+1);
+  };
+  const gradients=new Set();
+  for(const node of shapes){
+    if(value(node,'opacity','1')==='0' || value(node,'visibility','visible')==='hidden' || value(node,'display','')==='none') continue;
+    for(const property of ['fill','stroke']){
+      if(property==='fill' && node.localName==='line') continue;
+      if(value(node,property+'-opacity','1')==='0') continue;
+      const paint=value(node,property,property==='fill'?'#000000':'none');
+      const id=/^url\(\s*#([^\s)]+)\s*\)$/.exec(paint)?.[1];
+      if(id) gradients.add(id);
+      else add(paint,value(node,'color','#000000'));
+    }
+  }
+  const seen=new Set();
+  for(const id of gradients){
+    if(seen.has(id)) continue;
+    seen.add(id);
+    const gradient=root.getElementById(id);
+    if(!gradient?.matches('linearGradient,radialGradient')) continue;
+    const stops=gradient.querySelectorAll('stop');
+    const parent=gradient.getAttribute('href')||gradient.getAttribute('xlink:href');
+    if(!stops.length && parent?.startsWith('#')) gradients.add(parent.slice(1));
+    for(const stop of stops){
+      if(value(stop,'stop-opacity','1')!=='0') add(value(stop,'stop-color','#000000'),value(stop,'color','#000000'));
+    }
+  }
+  return {type:'svg',gradient:gradients.size>0,approximate:Boolean(root.querySelector('style,use,filter,mask,image,pattern')),
+    swatches:[...paints].map(([color,count])=>({color,count})).sort((a,b)=>b.count-a.count)};
+}
+
 async function inspect(markup, name) {
   const root = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement;
   if (root.localName !== 'svg' || root.namespaceURI !== ns) throw new Error(name + ' 不是有效的 SVG。');
@@ -71,6 +106,7 @@ async function inspect(markup, name) {
   const linear = kind === 'line';
   const colors = (linear ? stroked : shapes).map(node => hex(value(node, linear ? 'stroke' : 'fill', '#000000'))).filter(Boolean);
   const primary = most(colors);
+  const paletteInfo=svgPalette(root,shapes);
   const img = image(markup, 128, name);
   await img.decode();
   const canvas = document.createElement('canvas');
@@ -89,7 +125,7 @@ async function inspect(markup, name) {
     }
   }
   return {
-    markup, name, size, linear, kind, primary,
+    markup, name, size, linear, kind, primary, paletteInfo,
     accent: most(colors.filter(color => color !== primary)),
     complex: Boolean(root.querySelector('linearGradient,radialGradient,pattern,filter,image,style,use')) || new Set(colors).size > 2,
     padding: right < 0 ? null : Math.max(0, (128 - Math.max(right - left + 1, bottom - top + 1)) * size / 256),
@@ -104,6 +140,64 @@ function hueOf([r,g,b]) {
   if (delta<30 || top<65) return null;
   const hue=((top===r?(g-b)/delta:top===g?2+(b-r)/delta:4+(r-g)/delta)*60+360)%360;
   return hue<15||hue>=345?'红':hue<55?'橙':hue<75?'黄':hue<165?'绿':hue<185?'青':hue<255?'蓝':hue<310?'紫':'粉';
+}
+
+function perceptual([red,green,blue]) {
+  const linear=n=>{const s=n/255;return s<=.04045?s/12.92:((s+.055)/1.055)**2.4;};
+  const [r,g,b]=[red,green,blue].map(linear);
+  const l=Math.cbrt(.4122214708*r+.5363325363*g+.0514459929*b);
+  const m=Math.cbrt(.2119034982*r+.6806995451*g+.1073969566*b);
+  const s=Math.cbrt(.0883024619*r+.2817188376*g+.6299787005*b);
+  return [.2104542553*l+.793617785*m-.0040720468*s,1.9779984951*l-2.428592205*m+.4505937099*s,.0259040371*l+.7827717662*m-.808675766*s];
+}
+
+function rasterPalette(regions,pixels,stride,foreground) {
+  const bins=new Map();
+  let scanned=0;
+  for(const [index,{left,right,top,bottom}] of regions.entries()){
+    for(let y=top;y<bottom;y++) for(let x=left;x<right;x++){
+      if(!foreground(x,y)) continue;
+      scanned++;
+      const i=(y*stride+x)*4;
+      const rgb=[pixels[i],pixels[i+1],pixels[i+2]];
+      if(pixels[i+3]<205) continue;
+      let same=0;
+      for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]]){
+        const nx=x+dx,ny=y+dy;
+        if(nx<left||nx>=right||ny<top||ny>=bottom||!foreground(nx,ny)) continue;
+        const j=(ny*stride+nx)*4;
+        if(Math.max(...rgb.map((value,k)=>Math.abs(value-pixels[j+k])))<=20) same++;
+      }
+      const key=rgb.map(n=>Math.round(n/10)).join(',');
+      const bin=bins.get(key)||{samples:0,stable:0,sum:[0,0,0],regions:new Set()};
+      bin.samples++;
+      if(same>=3){bin.stable++;bin.regions.add(index);}
+      rgb.forEach((v,k)=>bin.sum[k]+=v);
+      bins.set(key,bin);
+    }
+  }
+  const ranked=[...bins.values()].filter(b=>b.stable>=2).sort((a,b)=>b.stable-a.stable);
+  const clusters=[];
+  let stableTotal=0;
+  for(const bin of ranked){
+    stableTotal+=bin.stable;
+    const rgb=bin.sum.map(n=>Math.round(n/bin.samples));
+    const lab=perceptual(rgb);
+    let nearest,delta=.043;
+    for(const cluster of clusters){
+      const d=Math.hypot(...lab.map((value,k)=>value-cluster.lab[k]));
+      if(d<delta){nearest=cluster;delta=d;}
+    }
+    if(!nearest){nearest={rgb,lab,count:0,regions:new Set()};clusters.push(nearest);}
+    nearest.count+=bin.stable;
+    for(const index of bin.regions) nearest.regions.add(index);
+  }
+  const floor=Math.max(3,stableTotal*.009);
+  const chosen=clusters.filter(c=>c.count>=floor || (c.count>=5&&c.regions.size>=2)).sort((a,b)=>b.count-a.count);
+  const swatches=chosen.map(c=>({color:'#'+c.rgb.map(n=>n.toString(16).padStart(2,'0')).join(''),count:c.count,
+    share:Math.round(100*c.count/Math.max(1,stableTotal)),coverage:c.regions.size}));
+  return {type:'raster',swatches,approximate:true,complex:chosen.length>16 || (stableTotal>50 && ranked.length>55 && chosen.length>8),
+    lowConfidence:scanned>0 && stableTotal/scanned<.3};
 }
 
 function reconstructRegion(box, pixels, stride, foreground, mainHue, emphasis, primary) {
@@ -304,6 +398,7 @@ async function inspectBitmap(file, mime) {
       if(inside>=Math.max(3,(right-left)*(bottom-top)*.012)) white++;
     }
     const roles = {dark:color(dark),light:color(light),white,emphasis,sharedAccent:sharedAccent?.color};
+    const paletteInfo=rasterPalette(regions,pixels,width,foreground);
     const patches = isSheet ? regions.slice(0,32).map(region=>{
       const patch=reconstructRegion(region,pixels,width,foreground,sharedHue,emphasis,primary.rgb);
       const crop=document.createElement('canvas');
@@ -313,7 +408,7 @@ async function inspectBitmap(file, mime) {
     }) : [];
     const size = 24;
     const weight = widths.sort((a,b) => a-b)[Math.floor(widths.length/2)];
-    return {markup, name:file.name, bitmap:true, sampleCount:regions.length, size, linear, kind, sharedHue, sharedCount:shared?.coverage, highlights, roles, patches,
+    return {markup, name:file.name, bitmap:true, sampleCount:regions.length, size, linear, kind, sharedHue, sharedCount:shared?.coverage, highlights, roles, patches, paletteInfo,
       primary:color(primary), accent:color(accent), weight:kind!=='solid' ? weight : undefined,
       cap:kind!=='solid' ? 'round' : undefined, join:kind!=='solid' ? 'round' : undefined,
       padding:isSheet ? 2 : Math.max(0,(1-drawing/Math.max(width,height))*size/2)};
@@ -393,6 +488,41 @@ function showLayers(items) {
   select();
 }
 
+function showPalette(items) {
+  const section=el('palette-analysis');
+  section.replaceChildren();
+  section.hidden=true;
+  for(const item of items){
+    const info=item.paletteInfo;
+    if(!info) continue;
+    const {swatches}=info;
+    const entry=document.createElement('div');
+    const title=document.createElement('strong');
+    const families=new Set(swatches.map(({color})=>hueOf(color.slice(1).match(/../g).map(x=>parseInt(x,16)))||'中性'));
+    let count=swatches.length ? '约 '+swatches.length+' 种可辨颜色 · '+families.size+' 个色系' : '颜色数量待确认';
+    if(info.type==='svg') count=swatches.length+' 个'+(info.gradient?'填色、描边及渐变色标':'声明色值')+(info.approximate?'（部分效果待确认）':'');
+    title.textContent=item.name+' · '+count;
+    entry.append(title);
+    const list=document.createElement('div');
+    list.className='roles';
+    for(const swatch of swatches.slice(0,20)){
+      const chip=document.createElement('span');
+      const color=document.createElement('i');
+      color.style.backgroundColor=swatch.color;
+      chip.append(color,document.createTextNode(swatch.color.toUpperCase()+(swatch.share != null?' '+swatch.share+'%':'')));
+      list.append(chip);
+    }
+    entry.append(list);
+    if(info.complex||info.lowConfidence||swatches.length>20){
+      const note=document.createElement('small');
+      note.textContent=info.lowConfidence?'可采样的纯色区域较少，数量为低置信估算。':'图像含丰富色阶，数量为近似估算，最多展示 20 个代表色。';
+      entry.append(note);
+    }
+    section.append(entry);
+  }
+  section.hidden=!section.children.length;
+}
+
 function applyReferences(items, failures = []) {
   references = items;
   skillHistory=[];
@@ -410,6 +540,7 @@ function applyReferences(items, failures = []) {
   rolesPanel.replaceChildren();
   rolesPanel.hidden=true;
   showLayers(items);
+  showPalette(items);
   el('refs').replaceChildren(...items.map((item, index) => {
     const {markup, name} = item;
     const tile = document.createElement('span');
@@ -621,7 +752,7 @@ function draw(icon, mode, options) {
 }
 
 function settings() {
-  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:referenceRoles,shape:referenceShape};
+  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:referenceRoles,shape:referenceShape,palettes:references.slice(-3).map(item=>item.paletteInfo?.swatches.slice(0,12).map(({color,share})=>({color,share})))};
 }
 
 function render() {
