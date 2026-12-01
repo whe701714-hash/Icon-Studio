@@ -24,7 +24,7 @@ function svgUrl(markup) {
 function image(markup, size, label) {
   const node = new Image(size, size);
   node.alt = label;
-  node.src = svgUrl(markup);
+  node.src = markup.startsWith('data:image/') ? markup : svgUrl(markup);
   return node;
 }
 
@@ -91,6 +91,60 @@ async function inspect(markup, name) {
   };
 }
 
+async function inspectBitmap(file, mime) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const signature = Array.from(bytes.slice(0, 12));
+  const valid = mime === 'image/png' ? [137,80,78,71,13,10,26,10].every((n,i) => signature[i] === n)
+    : mime === 'image/jpeg' ? signature[0] === 255 && signature[1] === 216
+    : String.fromCharCode(...signature.slice(0,4)) === 'RIFF' && String.fromCharCode(...signature.slice(8,12)) === 'WEBP';
+  if (!valid) throw new Error('图片格式与扩展名不符。');
+  const url = URL.createObjectURL(new Blob([bytes], {type:mime}));
+  const img = new Image();
+  try {
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    const scale = 128 / Math.max(img.naturalWidth, img.naturalHeight);
+    const width = canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    const height = canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, width, height);
+    const markup = canvas.toDataURL();
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    const corners = [0, width - 1, width * (height - 1), width * height - 1].map(i => pixels.slice(i * 4, i * 4 + 4));
+    const distance = (a,b) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
+    const background = corners.every(c => c[3] > 245 && distance(c,corners[0]) < 30) ? corners[0] : null;
+    const palette = new Map();
+    let left = width, top = height, right = -1, bottom = -1;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        if (pixels[i+3] < 80) continue;
+        const rgb = [pixels[i], pixels[i+1], pixels[i+2]];
+        if (background && distance(rgb,background) < 36) continue;
+        left = Math.min(left,x);
+        top = Math.min(top,y);
+        right = Math.max(right,x);
+        bottom = Math.max(bottom,y);
+        const key = rgb.map(n => Math.round(n / 24)).join(',');
+        const group = palette.get(key) || {count:0,rgb};
+        group.count++;
+        palette.set(key,group);
+      }
+    }
+    if (!palette.size) throw new Error('未找到可识别的图标轮廓。');
+    const ranked = [...palette.values()].sort((a,b) => b.count-a.count);
+    const primary = ranked[0];
+    const accent = ranked.find(item => distance(item.rgb, primary.rgb) > 70 && item.count > primary.count * 0.15);
+    const color = item => item && '#' + item.rgb.map(n => n.toString(16).padStart(2,'0')).join('');
+    const size = 24;
+    return {markup, name:file.name, bitmap:true, size, primary:color(primary), accent:color(accent),
+      padding:(1 - Math.max(right-left+1,bottom-top+1)/Math.max(width,height))*size/2};
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 function setNumber(id, number) {
   const input = el(id);
   if (number == null || !Number.isFinite(number)) return;
@@ -108,21 +162,33 @@ function syncMode() {
 
 function applyReferences(items, failures = []) {
   references = items;
-  el('refs').replaceChildren(...items.map(({markup, name}) => {
+  el('refs').replaceChildren(...items.map((item, index) => {
+    const {markup, name} = item;
     const tile = document.createElement('span');
     tile.className = 'tile';
     tile.title = name;
-    tile.append(image(markup, 24, name));
+    tile.classList.add('reference');
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'remove';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', '删除 ' + name);
+    remove.onclick = () => {
+      applyReferences(references.filter(ref => ref !== item));
+      (el('refs').querySelectorAll('button')[Math.min(index,references.length-1)] || el('files')).focus();
+    };
+    tile.append(image(markup, 24, name), remove);
     return tile;
   }));
   if (!items.length) {
-    el('analysis').textContent = failures.join(' ') || '请选择 SVG 文件。';
+    el('analysis').textContent = failures.join(' ') || '参考图已清空，可继续上传或手动设置风格。';
     render();
     return;
   }
-  const linear = most(items.map(item => item.linear));
-  const family = items.filter(item => item.linear === linear);
-  const size = most(family.map(item => item.size));
+  const vectors = items.filter(item => !item.bitmap);
+  const linear = most(vectors.map(item => item.linear)) ?? (el('mode').value === 'line');
+  const family = items.filter(item => item.bitmap || item.linear === linear);
+  const size = most(vectors.filter(item => item.linear === linear).map(item => item.size)) ?? (+el('size').value || 24);
   const previousMode = el('mode').value;
   el('mode').value = linear ? 'line' : 'duotone';
   setNumber('size', Math.round(size));
@@ -133,6 +199,7 @@ function applyReferences(items, failures = []) {
     if (v && (el(key).type === 'color' || [...el(key).options].some(option => option.value === v))) el(key).value = v;
   }
   const notes = [items.length + ' 枚参考已分析，留白为渲染估算。'];
+  if (items.some(item => item.bitmap)) notes.push('位图仅估算颜色与留白，请手动确认轮廓和线宽。');
   if (family.length !== items.length || new Set(family.map(x => x.weight)).size > 1 || new Set(family.map(x => x.primary)).size > 1) notes.push('样本存在风格差异，请确认下方规格。');
   if (items.some(x => x.complex) || (!linear && family.every(x => !x.accent))) notes.push('复杂效果或单色填充将以当前生成规格近似。');
   el('analysis').textContent = [...notes, ...failures].join(' ');
@@ -144,15 +211,23 @@ function applyReferences(items, failures = []) {
 async function upload(files) {
   const version = ++requestVersion;
   el('analysis').textContent = '正在分析参考图标…';
-  const results = await Promise.allSettled([...files].slice(0, 12).map(async file => {
-    if (!/\.svg$/i.test(file.name) || file.size > 1024 * 1024) throw new Error(file.name + ' 须为 1 MB 以内的 SVG。');
-    try { return await inspect(await file.text(), file.name); }
-    catch { throw new Error(file.name + ' 无法读取。'); }
+  const formats = {png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp'};
+  const room = 12 - references.length;
+  const results = await Promise.allSettled([...files].slice(0,room).map(async file => {
+    const extension = file.name.split('.').pop().toLowerCase();
+    const mime = Object.hasOwn(formats, extension) ? formats[extension] : null;
+    if (extension !== 'svg' && !mime) throw new Error(file.name + ' 格式不受支持。');
+    if (file.size > (mime ? 5 : 1) * 1024 * 1024) throw new Error(file.name + ' 文件过大。');
+    try {
+      return mime ? await inspectBitmap(file,mime) : await inspect(await file.text(), file.name);
+    } catch (error) {
+      throw new Error(file.name + ' 无法使用。' + (mime ? error.message : ''));
+    }
   }));
   if (version !== requestVersion) return;
   const failures = results.filter(x => x.status === 'rejected').map(x => x.reason.message);
-  if (files.length > 12) failures.push('已分析前 12 个文件。');
-  applyReferences(results.filter(x => x.status === 'fulfilled').map(x => x.value), failures);
+  if (files.length > room) failures.push('最多保留 12 张参考图。');
+  applyReferences([...references, ...results.filter(x => x.status === 'fulfilled').map(x => x.value)], failures);
 }
 
 function catalog(mode) {

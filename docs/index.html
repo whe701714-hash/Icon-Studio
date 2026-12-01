@@ -4,14 +4,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
-<link rel="stylesheet" href="./studio.css">
+<link rel="stylesheet" href="./studio.css?v=reference-images">
 <header><span class="brand"><b>✳</b> Icon Studio</span><a href="https://github.com/whe701714-hash/Icon-Studio">GitHub</a></header>
 <main>
 <section class="intro"><h1>给你的图标集，<br>补画下一枚。</h1><p>上传同一套图标作为参考，确认风格，再输入你要表达的功能。</p></section>
 <div class="workspace">
 <section class="panel">
 <h2>参考与风格</h2>
-<label class="drop" id="drop"><span>＋</span><strong>选择或拖入 SVG</strong><small>建议使用 3–6 枚同套图标</small><input id="files" type="file" accept=".svg,image/svg+xml" multiple></label>
+<label class="drop" id="drop"><span>＋</span><strong>选择或拖入参考图</strong><small>SVG（1 MB 内）、PNG / JPEG / WebP（5 MB 内）</small><input id="files" type="file" accept=".svg,.png,.jpg,.jpeg,.webp,image/svg+xml,image/png,image/jpeg,image/webp" multiple></label>
 <p id="analysis" role="status">可上传参考，或先载入示例体验。</p>
 <button id="samples" class="secondary" type="button">载入示例</button>
 <div id="refs" class="tiles"></div>
@@ -41,5 +41,5 @@
 </div>
 </main>
 <footer>图标几何来自 <a href="https://github.com/kubai087/kubai-icons">Kubai Icons</a> · <a href="./KUBAI-LICENSE.txt">MIT 许可</a></footer>
-<script type="module" src="./studio.js"></script>
+<script type="module" src="./studio.js?v=reference-images"></script>
 </html>
