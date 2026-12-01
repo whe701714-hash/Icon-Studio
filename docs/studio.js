@@ -11,6 +11,7 @@ const aliases = {
   锁定: 'lock', 日历: 'calendar', 相机: 'camera', 帮助: 'circle-help'
 };
 let references = [];
+let activeReference = null;
 let referenceRoles = null;
 let referenceShape = null;
 let skillHistory = [];
@@ -126,6 +127,8 @@ async function inspect(markup, name) {
   }
   return {
     markup, name, size, linear, kind, primary, paletteInfo,
+    roles:singleIconAccent(rasterPalette([{left:0,right:128,top:0,bottom:128}],pixels,128,
+      (x,y)=>pixels[(y*128+x)*4+3]>=80)),
     accent: most(colors.filter(color => color !== primary)),
     complex: Boolean(root.querySelector('linearGradient,radialGradient,pattern,filter,image,style,use')) || new Set(colors).size > 2,
     padding: right < 0 ? null : Math.max(0, (128 - Math.max(right - left + 1, bottom - top + 1)) * size / 256),
@@ -198,6 +201,16 @@ function rasterPalette(regions,pixels,stride,foreground) {
     share:Math.round(100*c.count/Math.max(1,stableTotal)),coverage:c.regions.size}));
   return {type:'raster',swatches,approximate:true,complex:chosen.length>16 || (stableTotal>50 && ranked.length>55 && chosen.length>8),
     lowConfidence:scanned>0 && stableTotal/scanned<.3};
+}
+
+function singleIconAccent(palette) {
+  const [body,...rest]=palette.swatches;
+  const hue=color=>hueOf(color.slice(1).match(/../g).map(value=>parseInt(value,16)));
+  const base=body&&hue(body.color);
+  if(!body || body.share<48 || palette.complex) return null;
+  const accent=rest.find(item=>item.share>=3 && item.share<=27 && hue(item.color) && hue(item.color)!==base);
+  if(!accent) return null;
+  return {emphasis:[{hue:hue(accent.color),label:hue(accent.color),color:accent.color,coverage:1,shared:false}],sharedAccent:accent.color};
 }
 
 function reconstructRegion(box, pixels, stride, foreground, mainHue, emphasis, primary) {
@@ -397,8 +410,9 @@ async function inspectBitmap(file, mime) {
       }
       if(inside>=Math.max(3,(right-left)*(bottom-top)*.012)) white++;
     }
-    const roles = {dark:color(dark),light:color(light),white,emphasis,sharedAccent:sharedAccent?.color};
     const paletteInfo=rasterPalette(regions,pixels,width,foreground);
+    const singleAccent=!isSheet && singleIconAccent(paletteInfo)?.sharedAccent;
+    const roles = {dark:color(dark),light:color(light),white,emphasis,sharedAccent:sharedAccent?.color || singleAccent || undefined};
     const patches = isSheet ? regions.slice(0,32).map(region=>{
       const patch=reconstructRegion(region,pixels,width,foreground,sharedHue,emphasis,primary.rgb);
       const crop=document.createElement('canvas');
@@ -523,8 +537,20 @@ function showPalette(items) {
   section.hidden=!section.children.length;
 }
 
-function applyReferences(items, failures = []) {
-  references = items;
+function applyReferences(all, failures = [], preferred = activeReference) {
+  const previousReference=activeReference;
+  references=all;
+  activeReference=all.includes(preferred)?preferred:all.at(-1) || null;
+  const items=activeReference ? [activeReference] : [];
+  if(previousReference!==activeReference){
+    ++generation;
+    choices=[];
+    el('candidates').replaceChildren();
+    el('generate').disabled=false;
+    el('generate').textContent='从图库生成';
+    el('skill-generate').textContent='用 Kubai Skill 生成';
+    el('result').textContent='参考图已切换，可以按当前风格重新生成。';
+  }
   skillHistory=[];
   skillKey='';
   const samples=items.flatMap(item=>item.patches||[]);
@@ -542,7 +568,7 @@ function applyReferences(items, failures = []) {
   showLayers(items);
   showPalette(items);
   if(!items.length){el('use-detail-color').checked=false;syncColorControls();}
-  el('refs').replaceChildren(...items.map((item, index) => {
+  el('refs').replaceChildren(...all.map(item => {
     const {markup, name} = item;
     const tile = document.createElement('span');
     tile.className = 'tile';
@@ -553,11 +579,22 @@ function applyReferences(items, failures = []) {
     remove.className = 'remove';
     remove.textContent = '×';
     remove.setAttribute('aria-label', '删除 ' + name);
-    remove.onclick = () => {
-      applyReferences(references.filter(ref => ref !== item));
-      (el('refs').querySelectorAll('button')[Math.min(index,references.length-1)] || el('files')).focus();
+    const select=document.createElement('button');
+    select.type='button';
+    select.className='reference-select';
+    select.setAttribute('aria-label','使用参考图 '+name);
+    select.setAttribute('aria-pressed',String(item===activeReference));
+    select.append(image(markup,24,name));
+    select.onclick=()=>{
+      if(item===activeReference)return;
+      applyReferences(references,[],item);
+      el('refs').querySelector('[aria-pressed="true"]')?.focus();
     };
-    tile.append(image(markup, 24, name), remove);
+    remove.onclick=()=>{
+      applyReferences(references.filter(ref=>ref!==item));
+      (el('refs').querySelector('[aria-pressed="true"]') || el('files')).focus();
+    };
+    tile.append(select, remove);
     return tile;
   }));
   if (!items.length) {
@@ -580,13 +617,15 @@ function applyReferences(items, failures = []) {
   }
   el('use-accent').checked = items.some(item => item.bitmap && item.linear && item.accent);
   el('use-detail-color').checked=Boolean(referenceRoles?.sharedAccent);
-  if(referenceRoles?.sharedAccent) el('detail-color').value=referenceRoles.sharedAccent;
-  if (!linear && family.every(item=>!item.accent)) el('accent').value=el('primary').value;
+  if (!activeReference.primary) el('primary').value='#252642';
+  if (!activeReference.accent) el('accent').value=el('primary').value;
+  el('detail-color').value=referenceRoles?.sharedAccent || el('primary').value;
   const labels={line:'线性',solid:'面性',hybrid:'线面结合'};
-  const notes=[kind?'识别为'+labels[kind]+'图标。':'轮廓类型待确认。'];
+  const notes=['当前参考图：'+activeReference.name+'。',kind?'识别为'+labels[kind]+'图标。':'轮廓类型待确认。'];
+  if(!referenceRoles?.sharedAccent) notes.push('未检测到可用于生成的独立点缀色。');
   for(const item of items){
     if(item.sampleCount>1 && item.sharedCount>=item.sampleCount*.6) notes.push(item.sharedHue+'色系为共用色（'+item.sharedCount+'/'+item.sampleCount+' 枚）。');
-    for(const accent of item.roles?.emphasis||[]) notes.push(accent.label+(accent.shared?'为共用点缀色':'为局部强调色')+'（'+accent.coverage+'/'+item.sampleCount+' 枚）。');
+    for(const accent of item.roles?.emphasis||[]) notes.push(accent.label+(accent.shared?'为共用点缀色':'为局部强调色')+'（'+accent.coverage+'/'+(item.sampleCount||1)+' 枚）。');
   }
   const sheets = items.filter(item => item.sampleCount > 1);
   if (sheets.length) notes.push('截图中识别到 ' + sheets.reduce((total,item) => total + item.sampleCount,0) + ' 个图标区域，已排除分离的文字标签。');
@@ -614,7 +653,7 @@ function applyReferences(items, failures = []) {
   el('analysis').textContent = [...notes, ...failures].join(' ');
   syncMode();
   syncColorControls();
-  if (el('name').value.trim() && (choices.length || previousMode !== el('mode').value)) generate();
+  if(previousReference===activeReference && el('name').value.trim() && (choices.length || previousMode!==el('mode').value)) generate();
   else render();
 }
 
@@ -637,7 +676,8 @@ async function upload(files) {
   if (version !== requestVersion) return;
   const failures = results.filter(x => x.status === 'rejected').map(x => x.reason.message);
   if (files.length > room) failures.push('最多保留 12 张参考图。');
-  applyReferences([...references, ...results.filter(x => x.status === 'fulfilled').map(x => x.value)], failures);
+  const added=results.filter(x=>x.status==='fulfilled').map(x=>x.value);
+  applyReferences([...references,...added],failures,added.at(-1) || activeReference);
 }
 
 function catalog(mode) {
@@ -768,7 +808,7 @@ function draw(icon, mode, options) {
 
 function settings() {
   const detail=el('use-detail-color').checked ? el('detail-color').value : null;
-  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:{...referenceRoles,sharedAccent:detail},shape:referenceShape,palettes:references.slice(-3).map(item=>item.paletteInfo?.swatches.slice(0,12).map(({color,share})=>({color,share})))};
+  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked, roles:{...referenceRoles,sharedAccent:detail},shape:referenceShape,hasReference:Boolean(activeReference),palettes:activeReference?.paletteInfo?.swatches.slice(0,12).map(({color,share})=>({color,share})) || []};
 }
 
 function render() {
@@ -783,7 +823,7 @@ function render() {
     svg = draw(icon, el('mode').value, settings());
     for (const size of [16, 20, 24, 48]) {
       const figure = document.createElement('figure');
-      for (const ref of references.slice(0, 3)) figure.append(image(ref.patches?.[0]?.original || ref.markup, size, ref.name));
+      if(activeReference) figure.append(image(activeReference.patches?.[0]?.original || activeReference.markup,size,activeReference.name));
       figure.append(image(svg, size, '新图标'));
       const caption = document.createElement('figcaption');
       caption.textContent = size + ' px';
@@ -894,11 +934,12 @@ async function generateWithSkill() {
   quick.disabled=true;
   const mode=el('mode').value;
   const purpose=el('purpose').value;
-  const key=JSON.stringify([name,mode,references.map(item=>item.name)]);
+  const key=JSON.stringify([name,mode,activeReference?.name]);
   if(key!==skillKey){skillKey=key;skillHistory=[];}
   el('result').textContent='Kubai Skill 正在读取参考图并绘制新造型…';
   try{
-    const images=await Promise.all(references.slice(-3).map(referencePng));
+    const images=activeReference ? [await referencePng(activeReference)] : [];
+    if(current!==generation)return;
     const applied=settings();
     const request=await fetch(localSkillEndpoint(),{
       method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(195000),

@@ -13,3 +13,5 @@
 .palette-analysis{display:grid;gap:10px;margin-top:12px}.palette-analysis strong{font-size:.88rem;overflow-wrap:anywhere}.palette-analysis .roles{margin-top:5px}.palette-analysis small{display:block;color:#555574;margin-top:5px}
 
 .style-fields{min-width:0;margin:8px 0 0;padding:12px;border:1px solid #e4e3ef;border-radius:12px}.style-fields legend{padding:0 6px;font-weight:700;font-size:.9rem}.style-fields small{color:#555574}.color-field{display:grid;grid-template-columns:42px auto;align-items:center;gap:8px}.color-field input{height:34px}.color-field output{font: .85rem ui-monospace,monospace}
+
+.reference-select{display:grid;place-items:center;min-width:36px;min-height:36px;padding:4px;background:transparent}.reference-select[aria-pressed=true]{background:#eee9ff;outline:1px solid #6344e5}
