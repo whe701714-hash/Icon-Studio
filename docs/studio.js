@@ -630,12 +630,15 @@ function concepts(data,name,purpose,mode,offset,shape) {
   const gaming=/游戏|手柄|街机|掌机|摇杆|\b(game|gaming|gamepad|joystick|arcade)\b/i.test(name+' '+purpose);
   const matched=rank(data,name,purpose);
   const available=gaming?[...gameConcepts,...matched]:matched;
-  if(!available.length)return [];
+  if(!available.length)return {items:[],page:0,pages:0};
   const originals=available.filter(icon=>!/(?:-off|-plus|-minus|-check|-x)$/.test(icon.name));
   const candidates=originals.length?originals:available;
   const expanded=[...candidates,...candidates.slice(0,3).map(icon=>({...icon,frame:'rounded',zh:(icon.zh||icon.name)+' · 圆角底框'})),...candidates.slice(0,3).map(icon=>({...icon,frame:'circle',zh:(icon.zh||icon.name)+' · 圆框'}))];
-  const start=(offset+(shape?.layered&&mode!=='line'?1:0))%expanded.length;
-  return Array.from({length:Math.min(4,expanded.length)},(_,i)=>expanded[(start+i)%expanded.length]);
+  const shift=shape?.layered&&mode!=='line'?1:0;
+  const ordered=[...expanded.slice(shift),...expanded.slice(0,shift)];
+  const pages=Math.ceil(ordered.length/4);
+  const page=offset%pages;
+  return {items:ordered.slice(page*4,page*4+4),page,pages};
 }
 
 function refreshCandidateImages(){
@@ -650,27 +653,30 @@ function refreshCandidateImages(){
 }
 
 let generation = 0;
-async function generate() {
+async function generate(advance = false) {
   const current = ++generation;
   choices = [];
   selected = 0;
   el('candidates').replaceChildren();
-  el('regenerate').disabled=true;
+  const submit=el('generate');
+  submit.disabled=true;
   const name = el('name').value.trim();
   render();
-  if (!name) { el('result').textContent = '请输入图标名称。'; return; }
-  if (!style.reportValidity()) return;
+  if (!name) { el('result').textContent = '请输入图标名称。'; submit.disabled=false; return; }
+  if (!style.reportValidity()) {submit.disabled=false;return;}
   const key=name+'\n'+el('purpose').value+'\n'+el('mode').value;
   if(lastQuery!==key){batch=0;lastQuery=key;}
+  else if(advance) batch++;
   const mode = el('mode').value;
   el('result').textContent = '正在匹配图标结构…';
   try {
     const data = await catalog(mode==='hybrid'?'duotone':mode);
     if (current !== generation) return;
-    choices = concepts(data.filter(icon => mode === 'line' ? Object.values(icon.w || {}).some(x => x?.length) : icon.layers?.length),name,el('purpose').value,mode,batch,referenceShape);
-    el('regenerate').disabled=!choices.length;
+    const next = concepts(data.filter(icon => mode === 'line' ? Object.values(icon.w || {}).some(x => x?.length) : icon.layers?.length),name,el('purpose').value,mode,batch,referenceShape);
+    choices=next.items;
+    submit.textContent=next.pages>1?'再生成一组':'生成图标';
     exportName = name;
-    el('result').textContent = choices.length ? '请选择构形。预览中每列最后一枚为生成结果。' : '未找到接近的构形，请尝试更常见的功能名称或英文关键词。';
+    el('result').textContent = choices.length ? '方案 '+(next.page+1)+' / '+next.pages+'。选择一个造型查看预览，或在左侧调整轮廓风格。' : '未找到接近的构形，请尝试更常见的功能名称或英文关键词。';
     el('candidates').replaceChildren(...choices.map((icon, index) => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -688,6 +694,8 @@ async function generate() {
     render();
   } catch (error) {
     if (current === generation) el('result').textContent = error.message;
+  } finally {
+    if(current===generation) submit.disabled=false;
   }
 }
 
@@ -710,12 +718,13 @@ style.oninput = event => {
     choices = [];
     el('candidates').replaceChildren();
     if (el('name').value.trim()) { generate(); return; }
+    el('generate').disabled=false;
+    el('generate').textContent='生成图标';
   }
   refreshCandidateImages();
   render();
 };
-el('request').onsubmit = event => { event.preventDefault(); batch=0; generate(); };
-el('regenerate').onclick = () => {batch+=4;generate();};
+el('request').onsubmit = event => { event.preventDefault(); generate(true); };
 el('theme').onclick = () => {
   const dark = el('preview').classList.toggle('dark');
   el('theme').setAttribute('aria-pressed', String(dark));
