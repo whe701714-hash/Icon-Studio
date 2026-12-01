@@ -33,8 +33,9 @@
 <form id="request">
 <label>图标名称<input id="name" required maxlength="80" placeholder="例如 归档"></label>
 <label>动作或用途 <small>可选</small><textarea id="purpose" maxlength="240" placeholder="例如 将记录移出当前列表并保留"></textarea></label>
-<div class="toolbar"><button class="primary" type="button" id="skill-generate">用 Kubai Skill 生成</button><button class="secondary" id="generate">从图库生成</button></div>
+<div class="toolbar"><button class="primary" type="button" id="skill-generate" hidden>用 Kubai Skill 生成</button><button class="primary" id="generate">从图库生成</button></div>
 </form>
+<p id="public-generation-note" role="status">公开版支持参考图分析、图库构形匹配、配色调整和 SVG 下载。</p>
 <p id="result" role="status">生成的 SVG 将显示在这里。</p>
 <div id="candidates" class="tiles"></div>
 <p id="accent-preview-status" role="status"></p><div id="preview" class="preview"><span>等待生成</span></div>
@@ -43,5 +44,5 @@
 </div>
 </main>
 <footer>图标几何来自 <a href="https://github.com/kubai087/kubai-icons">Kubai Icons</a> · <a href="./KUBAI-LICENSE.txt">MIT 许可</a></footer>
-<script type="module" src="./studio.js?v=color-history"></script>
+<script type="module" src="./studio.js?v=public-generation"></script>
 </html>

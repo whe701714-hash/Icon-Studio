@@ -1114,7 +1114,7 @@ async function generate(advance = false) {
 }
 
 function localSkillEndpoint() {
-  return location.hostname==='127.0.0.1'||location.hostname==='localhost' ? '/api/kubai' : 'http://127.0.0.1:4189/api/kubai';
+  return ['127.0.0.1','localhost','[::1]'].includes(location.hostname) ? '/api/kubai' : null;
 }
 
 async function referencePng(ref) {
@@ -1129,6 +1129,8 @@ async function referencePng(ref) {
 }
 
 async function generateWithSkill() {
+  const endpoint=localSkillEndpoint();
+  if(!endpoint)return;
   const name=el('name').value.trim();
   if(!name || !el('request').reportValidity() || !style.reportValidity()) return;
   const button=el('skill-generate');
@@ -1145,7 +1147,7 @@ async function generateWithSkill() {
     const images=activeReference ? [await referencePng(activeReference)] : [];
     if(current!==generation)return;
     const applied=settings();
-    const request=await fetch(localSkillEndpoint(),{
+    const request=await fetch(endpoint,{
       method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(195000),
       body:JSON.stringify({name,purpose,mode,style:applied,images,previous:skillHistory})
     });
@@ -1195,7 +1197,14 @@ function showChoices() {
   render();
 }
 
+const skillEndpoint=localSkillEndpoint();
+el('skill-generate').hidden=!skillEndpoint;
 el('skill-generate').onclick=generateWithSkill;
+el('public-generation-note').hidden=Boolean(skillEndpoint);
+if(skillEndpoint){
+  el('skill-generate').className='primary';
+  el('generate').className='secondary';
+}
 function paletteSnapshot(){
   return {
     primary:el('primary').value, auxiliary:el('accent').value,
