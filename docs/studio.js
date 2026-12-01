@@ -104,7 +104,7 @@ async function inspectBitmap(file, mime) {
     img.src = url;
     await img.decode();
     const canvas = document.createElement('canvas');
-    const scale = 128 / Math.max(img.naturalWidth, img.naturalHeight);
+    const scale = Math.min(1, 384 / Math.max(img.naturalWidth, img.naturalHeight));
     const width = canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
     const height = canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
     const ctx = canvas.getContext('2d');
@@ -114,32 +114,83 @@ async function inspectBitmap(file, mime) {
     const corners = [0, width - 1, width * (height - 1), width * height - 1].map(i => pixels.slice(i * 4, i * 4 + 4));
     const distance = (a,b) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
     const background = corners.every(c => c[3] > 245 && distance(c,corners[0]) < 30) ? corners[0] : null;
-    const palette = new Map();
-    let left = width, top = height, right = -1, bottom = -1;
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const i = (y * width + x) * 4;
-        if (pixels[i+3] < 80) continue;
-        const rgb = [pixels[i], pixels[i+1], pixels[i+2]];
-        if (background && distance(rgb,background) < 36) continue;
-        left = Math.min(left,x);
-        top = Math.min(top,y);
-        right = Math.max(right,x);
-        bottom = Math.max(bottom,y);
-        const key = rgb.map(n => Math.round(n / 24)).join(',');
-        const group = palette.get(key) || {count:0,rgb};
-        group.count++;
-        palette.set(key,group);
+    const foreground = (x,y) => {
+      const i = (y * width + x) * 4;
+      return pixels[i+3] >= 80 && (!background || distance([pixels[i],pixels[i+1],pixels[i+2]],background) >= 32);
+    };
+    const bands = (length, occupied) => {
+      const spans = [];
+      let start = -1;
+      for (let n = 0; n <= length; n++) {
+        if (n < length && occupied(n)) {
+          if (start === -1) start = n;
+        } else if (start !== -1) {
+          spans.push([start,n]);
+          start = -1;
+        }
       }
+      return spans;
+    };
+    const rows = bands(height, y => {
+      for (let x = 0; x < width; x++) if (foreground(x,y)) return true;
+      return false;
+    });
+    const tallest = Math.max(0,...rows.map(([a,b]) => b-a));
+    const grid = rows.filter(([top,bottom]) => bottom-top >= Math.max(12,tallest * .55)).flatMap(([top,bottom]) =>
+      bands(width, x => {
+        for (let y = top; y < bottom; y++) if (foreground(x,y)) return true;
+        return false;
+      }).filter(([left,right]) => right-left >= (bottom-top)*.5 && right-left <= (bottom-top)*2)
+        .map(([left,right]) => ({left,right,top,bottom})));
+    const isSheet = grid.length >= 3;
+    const regions = isSheet ? grid : [{left:0,right:width,top:0,bottom:height}];
+    const palette = new Map();
+    const widths = [];
+    let ink = 0, outlines = 0, area = 0, drawing = 0;
+    const neutralDark = rgb => Math.max(...rgb) < 150 && Math.max(...rgb)-Math.min(...rgb) < 42;
+    for (const {left,right,top,bottom} of regions) {
+      let x0=right, y0=bottom, x1=left-1, y1=top-1;
+      let dark = 0;
+      const runs = [];
+      for (let y = top; y < bottom; y++) {
+        let run = 0;
+        for (let x = left; x <= right; x++) {
+          const i = (y*width+x)*4;
+          if (x < right && foreground(x,y)) {
+            const rgb = [pixels[i],pixels[i+1],pixels[i+2]];
+            const key = rgb.map(n => Math.round(n/24)).join(',');
+            const group = palette.get(key) || {count:0,rgb};
+            group.count++;
+            palette.set(key,group);
+            ink++;
+            x0=Math.min(x0,x); y0=Math.min(y0,y); x1=Math.max(x1,x); y1=Math.max(y1,y);
+            if (neutralDark(rgb)) {dark++; run++; continue;}
+          }
+          if (run) runs.push(run);
+          run = 0;
+        }
+      }
+      const extent = Math.max(x1-x0+1,y1-y0+1);
+      if (!extent) continue;
+      area += (x1-x0+1)*(y1-y0+1);
+      outlines += dark;
+      drawing = Math.max(drawing,extent);
+      const short = runs.filter(n => n >= 2 && n <= extent*.22).sort((a,b) => a-b);
+      if (short.length) widths.push(short[Math.floor(short.length*.35)] * 24 / extent);
     }
     if (!palette.size) throw new Error('未找到可识别的图标轮廓。');
     const ranked = [...palette.values()].sort((a,b) => b.count-a.count);
-    const primary = ranked[0];
-    const accent = ranked.find(item => distance(item.rgb, primary.rgb) > 70 && item.count > primary.count * 0.15);
+    const linear = outlines/ink > (isSheet ? .28 : .44) && outlines/area < .53 && widths.length >= (isSheet ? regions.length*.6 : 1) ? true : undefined;
+    const primary = (linear && ranked.find(item => neutralDark(item.rgb))) || ranked[0];
+    const accent = ranked.find(({rgb,count}) => Math.max(...rgb)-Math.min(...rgb) > (isSheet ? 95 : 55) && distance(rgb,primary.rgb) > 70 && count >= Math.max(3,ink*(isSheet ? .002 : .007)))
+      || (!linear && ranked.find(item => distance(item.rgb,primary.rgb) > 70 && item.count > primary.count*.15));
     const color = item => item && '#' + item.rgb.map(n => n.toString(16).padStart(2,'0')).join('');
     const size = 24;
-    return {markup, name:file.name, bitmap:true, size, primary:color(primary), accent:color(accent),
-      padding:(1 - Math.max(right-left+1,bottom-top+1)/Math.max(width,height))*size/2};
+    const weight = widths.sort((a,b) => a-b)[Math.floor(widths.length/2)];
+    return {markup, name:file.name, bitmap:true, sampleCount:isSheet ? grid.length : 1, size, linear,
+      primary:color(primary), accent:color(accent), weight:linear ? weight : undefined,
+      cap:linear ? 'round' : undefined, join:linear ? 'round' : undefined,
+      padding:isSheet ? 2 : Math.max(0,(1-drawing/Math.max(width,height))*size/2)};
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -157,7 +208,7 @@ function syncMode() {
     node.hidden = !linear;
     node.querySelector('input,select').disabled = !linear;
   });
-  document.querySelector('.tone-control').hidden = linear;
+  document.querySelector('.tone-control').hidden = linear && !el('use-accent').checked;
 }
 
 function applyReferences(items, failures = []) {
@@ -186,7 +237,7 @@ function applyReferences(items, failures = []) {
     return;
   }
   const vectors = items.filter(item => !item.bitmap);
-  const linear = most(vectors.map(item => item.linear)) ?? (el('mode').value === 'line');
+  const linear = most(vectors.map(item => item.linear)) ?? most(items.map(item => item.linear).filter(item => item != null)) ?? (el('mode').value === 'line');
   const family = items.filter(item => item.bitmap || item.linear === linear);
   const size = most(vectors.filter(item => item.linear === linear).map(item => item.size)) ?? (+el('size').value || 24);
   const previousMode = el('mode').value;
@@ -198,8 +249,11 @@ function applyReferences(items, failures = []) {
     const v = most(family.map(item => item[key]).filter(Boolean));
     if (v && (el(key).type === 'color' || [...el(key).options].some(option => option.value === v))) el(key).value = v;
   }
-  const notes = [items.length + ' 枚参考已分析，留白为渲染估算。'];
-  if (items.some(item => item.bitmap)) notes.push('位图仅估算颜色与留白，请手动确认轮廓和线宽。');
+  el('use-accent').checked = items.some(item => item.bitmap && item.linear && item.accent);
+  const notes = [items.length + ' 张参考已分析。'];
+  const sheets = items.filter(item => item.sampleCount > 1);
+  if (sheets.length) notes.push('截图中识别到 ' + sheets.reduce((total,item) => total + item.sampleCount,0) + ' 个图标区域，已排除分离的文字标签。');
+  if (items.some(item => item.bitmap)) notes.push('位图参数为视觉估算，请确认轮廓、线宽与配色。');
   if (family.length !== items.length || new Set(family.map(x => x.weight)).size > 1 || new Set(family.map(x => x.primary)).size > 1) notes.push('样本存在风格差异，请确认下方规格。');
   if (items.some(x => x.complex) || (!linear && family.every(x => !x.accent))) notes.push('复杂效果或单色填充将以当前生成规格近似。');
   el('analysis').textContent = [...notes, ...failures].join(' ');
@@ -241,7 +295,7 @@ function catalog(mode) {
 }
 
 function draw(icon, mode, options) {
-  const {size, weight, padding, cap, join, primary, accent} = options;
+  const {size, weight, padding, cap, join, primary, accent, useAccent} = options;
   const base = mode === 'line' ? 24 : 16;
   const paths = mode === 'line'
     ? (icon.w[weight * base / size] || icon.w['2'] || Object.values(icon.w).find(Boolean)).map(d => ({d}))
@@ -251,11 +305,12 @@ function draw(icon, mode, options) {
   root.setAttribute('viewBox', '0 0 ' + size + ' ' + size);
   const group = document.createElementNS(ns, 'g');
   root.append(group);
-  for (const {d, tone} of paths) {
+  for (const [index, {d, tone}] of paths.entries()) {
     const path = document.createElementNS(ns, 'path');
     path.setAttribute('d', d);
     path.setAttribute('fill', mode === 'line' ? 'none' : tone === 'b' ? accent : primary);
     path.setAttribute('fill-rule', 'evenodd');
+    if (mode === 'line' && useAccent && paths.length > 1 && index === paths.length-1) path.setAttribute('stroke', accent);
     group.append(path);
   }
   const host = document.createElement('div');
@@ -278,7 +333,7 @@ function draw(icon, mode, options) {
 }
 
 function settings() {
-  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value};
+  return {size: +el('size').value, weight: +el('weight').value, padding: +el('padding').value, cap: el('cap').value, join: el('join').value, primary: el('primary').value, accent: el('accent').value, useAccent: el('use-accent').checked};
 }
 
 function render() {
