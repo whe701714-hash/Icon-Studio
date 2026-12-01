@@ -13,6 +13,8 @@ const aliases = {
 let references = [];
 let referenceRoles = null;
 let referenceShape = null;
+let skillHistory = [];
+let skillKey = '';
 let batch = 0;
 let lastQuery = '';
 let choices = [];
@@ -385,6 +387,8 @@ function showLayers(items) {
 
 function applyReferences(items, failures = []) {
   references = items;
+  skillHistory=[];
+  skillKey='';
   const samples=items.flatMap(item=>item.patches||[]);
   const ratios=samples.map(item=>item.width/item.height).sort((a,b)=>a-b);
   referenceShape=ratios.length ? {
@@ -510,7 +514,23 @@ const gameConcepts=[
   {name:'cabinet-original',zh:'立式街机',body:'M7 2h10l2 13v7H5v-7Z',lines:['M8 6h8v6H8Z','M8 16h4m3 0h1'],cut:'M8 6h8v6H8ZM8 15h4v2H8Zm7 0h2v2h-2Z'}
 ];
 
+function drawSkill(icon, options) {
+  const root=document.createElementNS(ns,'svg');
+  root.setAttribute('viewBox','0 0 24 24');
+  for(const layer of icon.paths){
+    const path=document.createElementNS(ns,'path');
+    for(const [name,value] of Object.entries({d:layer.d,fill:layer.fill,stroke:layer.stroke,
+      'stroke-width':layer.width,'stroke-linecap':options.cap,'stroke-linejoin':options.join,
+      'fill-rule':'evenodd','data-role':layer.role})){
+      path.setAttribute(name,value);
+    }
+    root.append(path);
+  }
+  return new XMLSerializer().serializeToString(root);
+}
+
 function draw(icon, mode, options) {
+  if(icon.paths) return drawSkill(icon,options);
   const {size, weight, padding, cap, join, primary, accent, useAccent} = options;
   const base = icon.body || mode === 'line' ? 24 : 16;
   const paths = icon.body ? (mode==='line' ? [{d:icon.body},...icon.lines.map(d=>({d}))] : [{d:icon.body+' '+icon.cut}]) : mode === 'line'
@@ -677,21 +697,7 @@ async function generate(advance = false) {
     submit.textContent=next.pages>1?'再生成一组':'生成图标';
     exportName = name;
     el('result').textContent = choices.length ? '方案 '+(next.page+1)+' / '+next.pages+'。选择一个造型查看预览，或在左侧调整轮廓风格。' : '未找到接近的构形，请尝试更常见的功能名称或英文关键词。';
-    el('candidates').replaceChildren(...choices.map((icon, index) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'tile';
-      button.textContent = icon.zh || icon.name;
-      button.setAttribute('aria-pressed', String(index === 0));
-      button.onclick = () => {
-        selected = index;
-        for (const [i, child] of [...el('candidates').children].entries()) child.setAttribute('aria-pressed', String(i === index));
-        render();
-      };
-      return button;
-    }));
-    refreshCandidateImages();
-    render();
+    showChoices();
   } catch (error) {
     if (current === generation) el('result').textContent = error.message;
   } finally {
@@ -699,6 +705,79 @@ async function generate(advance = false) {
   }
 }
 
+function localSkillEndpoint() {
+  return location.hostname==='127.0.0.1'||location.hostname==='localhost' ? '/api/kubai' : 'http://127.0.0.1:4189/api/kubai';
+}
+
+async function referencePng(ref) {
+  const img=image(ref.markup,1,ref.name);
+  await img.decode();
+  const canvas=document.createElement('canvas');
+  const scale=Math.min(1,768/Math.max(img.naturalWidth,img.naturalHeight));
+  canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
+  canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+  canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+  return canvas.toDataURL('image/png').split(',')[1];
+}
+
+async function generateWithSkill() {
+  const name=el('name').value.trim();
+  if(!name || !el('request').reportValidity() || !style.reportValidity()) return;
+  const button=el('skill-generate');
+  button.disabled=true;
+  const current=++generation;
+  const quick=el('generate');
+  quick.disabled=true;
+  const mode=el('mode').value;
+  const purpose=el('purpose').value;
+  const key=JSON.stringify([name,mode,references.map(item=>item.name)]);
+  if(key!==skillKey){skillKey=key;skillHistory=[];}
+  el('result').textContent='Kubai Skill 正在读取参考图并绘制新造型…';
+  try{
+    const images=await Promise.all(references.slice(-3).map(referencePng));
+    const request=await fetch(localSkillEndpoint(),{
+      method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(195000),
+      body:JSON.stringify({name,purpose,mode,style:settings(),images,previous:skillHistory})
+    });
+    const data=await request.json();
+    if(!request.ok) throw Error(data.error||'Skill 生成失败。');
+    if(current!==generation) return;
+    choices=data.icons;
+    skillHistory=[...skillHistory,...data.icons].slice(-6);
+    selected=0;
+    exportName=name;
+    button.textContent='用 Skill 再生成';
+    el('result').textContent='Kubai Skill · '+data.analysis;
+    showChoices();
+  }catch(error){
+    if(current!==generation)return;
+    el('result').textContent=error instanceof TypeError ?
+      '无法连接本机 Skill 服务。请运行 node skill-server.mjs，再打开 http://127.0.0.1:4189。' : error.message;
+  }finally{
+    button.disabled=false;
+    if(current===generation)quick.disabled=false;
+  }
+}
+
+function showChoices() {
+  el('candidates').replaceChildren(...choices.map((icon, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'tile';
+    button.textContent = icon.zh || icon.name;
+    button.setAttribute('aria-pressed', String(index === 0));
+    button.onclick = () => {
+      selected = index;
+      for (const [i, child] of [...el('candidates').children].entries()) child.setAttribute('aria-pressed', String(i === index));
+      render();
+    };
+    return button;
+  }));
+  refreshCandidateImages();
+  render();
+}
+
+el('skill-generate').onclick=generateWithSkill;
 el('files').onchange = event => { upload(event.target.files); event.target.value = ''; };
 el('drop').ondragover = event => event.preventDefault();
 el('drop').ondrop = event => { event.preventDefault(); upload(event.dataTransfer.files); };
