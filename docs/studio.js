@@ -101,6 +101,57 @@ function hueOf([r,g,b]) {
   return hue<15||hue>=345?'红':hue<55?'橙':hue<75?'黄':hue<165?'绿':hue<185?'青':hue<255?'蓝':hue<310?'紫':'粉';
 }
 
+function reconstructRegion(box, pixels, stride, foreground, mainHue, emphasis, primary) {
+  const {left,right,top,bottom}=box;
+  const w=right-left, h=bottom-top;
+  const roles=['body','highlight','detail','badge'];
+  const layers=Object.fromEntries(roles.map(role=>[role,new Map()]));
+  const rgbAt=(x,y)=>Array.from(pixels.subarray((y*stride+x)*4,(y*stride+x)*4+3));
+  const lightness=rgb=>.2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];
+  const marked=new Set(emphasis.map(item=>item.hue));
+  let markLeft=right,markTop=bottom,markRight=left-1,markBottom=top-1,markCount=0,ink=0;
+  for(let y=top;y<bottom;y++) for(let x=left;x<right;x++){
+    if(!foreground(x,y)) continue;
+    ink++;
+    if(!marked.has(hueOf(rgbAt(x,y)))) continue;
+    markLeft=Math.min(markLeft,x);markRight=Math.max(markRight,x);
+    markTop=Math.min(markTop,y);markBottom=Math.max(markBottom,y);markCount++;
+  }
+  const bw=markRight-markLeft+1,bh=markBottom-markTop+1;
+  const badge=markCount>=5 && markCount<ink*.44 && bw<=w*.68 && bh<=h*.68 &&
+    (markRight>=right-w*.18 || markLeft<=left+w*.18) &&
+    (markBottom>=bottom-h*.18 || markTop<=top+h*.18)
+    ? {x:markLeft-left,y:markTop-top,width:bw,height:bh} : null;
+  const enclosed=(x,y)=>[[-1,0],[1,0],[0,-1],[0,1]].every(([dx,dy])=>{
+    for(let n=1;n<=Math.min(w,h)*.42;n++){
+      const px=x+dx*n, py=y+dy*n;
+      if(px<left||px>=right||py<top||py>=bottom) return false;
+      if(foreground(px,py)) return true;
+    }
+    return false;
+  });
+  for(let y=top;y<bottom;y++) for(let x=left;x<right;x++){
+    const rgb=rgbAt(x,y);
+    const hue=hueOf(rgb);
+    const visible=foreground(x,y);
+    const pale=Math.min(...rgb)>=235 && Math.max(...rgb)-Math.min(...rgb)<22;
+    if(!visible && !(pale && pixels[(y*stride+x)*4+3]>=245 && enclosed(x,y))) continue;
+    const nearBadge=badge && x>=markLeft && x<=markRight && y>=markTop && y<=markBottom;
+    const badgePixel=nearBadge && (marked.has(hue) || (pale && enclosed(x,y)));
+    const role=badgePixel?'badge':pale?'detail':hue===mainHue && lightness(rgb)>lightness(primary)+23?'highlight':'body';
+    const shade=rgb.map(n=>Math.min(255,Math.round(n/8)*8));
+    const color='#'+shade.map(n=>n.toString(16).padStart(2,'0')).join('');
+    const fill=layers[role];
+    const paths=fill.get(color)||[];
+    const last=paths.at(-1);
+    if(last && last.y===y-top && last.x+last.width===x-left) last.width++;
+    else paths.push({x:x-left,y:y-top,width:1});
+    fill.set(color,paths);
+  }
+  const groups=roles.map(role=>[role,[...layers[role]].map(([fill,paths])=>({fill,d:paths.map(({x,y,width})=>'M'+x+' '+y+'h'+width+'v1h-'+width+'z').join('')}))]);
+  return {width:w,height:h,badge,groups};
+}
+
 async function inspectBitmap(file, mime) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const signature = Array.from(bytes.slice(0, 12));
@@ -240,9 +291,16 @@ async function inspectBitmap(file, mime) {
       if(inside>=Math.max(3,(right-left)*(bottom-top)*.012)) white++;
     }
     const roles = {dark:color(dark),light:color(light),white,emphasis};
+    const patches = isSheet ? regions.slice(0,32).map(region=>{
+      const patch=reconstructRegion(region,pixels,width,foreground,sharedHue,emphasis,primary.rgb);
+      const crop=document.createElement('canvas');
+      crop.width=patch.width;crop.height=patch.height;
+      crop.getContext('2d').drawImage(canvas,region.left,region.top,patch.width,patch.height,0,0,patch.width,patch.height);
+      return {...patch,original:crop.toDataURL()};
+    }) : [];
     const size = 24;
     const weight = widths.sort((a,b) => a-b)[Math.floor(widths.length/2)];
-    return {markup, name:file.name, bitmap:true, sampleCount:regions.length, size, linear, kind, sharedHue, sharedCount:shared?.coverage, highlights, roles,
+    return {markup, name:file.name, bitmap:true, sampleCount:regions.length, size, linear, kind, sharedHue, sharedCount:shared?.coverage, highlights, roles, patches,
       primary:color(primary), accent:color(accent), weight:kind!=='solid' ? weight : undefined,
       cap:kind!=='solid' ? 'round' : undefined, join:kind!=='solid' ? 'round' : undefined,
       padding:isSheet ? 2 : Math.max(0,(1-drawing/Math.max(width,height))*size/2)};
@@ -267,12 +325,68 @@ function syncMode() {
   document.querySelector('.tone-control').hidden = linear && !el('use-accent').checked;
 }
 
+const layerLabels={body:'主体',highlight:'高光',detail:'反白候选',badge:'角标候选'};
+
+function layerSvg(patch, active) {
+  const groups=patch.groups.filter(([role,paths])=>active.has(role)&&paths.length).map(([role,paths])=>
+    '<g id="'+role+'">'+paths.map(({fill,d})=>'<path fill="'+fill+'" d="'+d+'"/>').join('')+'</g>');
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+patch.width+' '+patch.height+'" shape-rendering="crispEdges">'+groups.join('')+'</svg>';
+}
+
+function showLayers(items) {
+  const section=el('layer-inspector'), picker=el('layer-icon'), options=el('layer-options');
+  const patches=items.flatMap(item=>(item.patches||[]).map((patch,index)=>({patch,label:item.name+' · 图标 '+(index+1)})));
+  section.hidden=!patches.length;
+  picker.replaceChildren();
+  options.replaceChildren();
+  el('layer-preview').replaceChildren();
+  if(!patches.length) return;
+  for(const {label} of patches) picker.add(new Option(label));
+  function select(){
+    const {patch,label}=patches[picker.selectedIndex];
+    const active=new Set(patch.groups.filter(([,paths])=>paths.length).map(([role])=>role));
+    function renderLayer(){
+      const preview=(src,caption)=>{
+        const figure=document.createElement('figure');
+        const text=document.createElement('figcaption');
+        text.textContent=caption;
+        figure.append(image(src,96,label+' '+caption),text);
+        return figure;
+      };
+      el('layer-preview').replaceChildren(preview(patch.original,'原图'),preview(layerSvg(patch,active),'图层重建'));
+      el('layer-export').disabled=!active.size;
+    }
+    options.replaceChildren(...patch.groups.map(([role,paths])=>{
+      const control=document.createElement('label');
+      const toggle=document.createElement('input');
+      toggle.type='checkbox';
+      toggle.checked=active.has(role);
+      toggle.disabled=!paths.length;
+      toggle.onchange=()=>{if(toggle.checked)active.add(role);else active.delete(role);renderLayer();};
+      control.append(toggle,document.createTextNode(layerLabels[role]));
+      return control;
+    }));
+    const badge=patch.badge;
+    el('layer-position').textContent=badge?'候选角标中心位于画板横向 '+Math.round((badge.x+badge.width/2)/patch.width*100)+'%、纵向 '+Math.round((badge.y+badge.height/2)/patch.height*100)+'%。':'未发现独立角标候选。';
+    el('layer-export').onclick=()=>{
+      const link=document.createElement('a');
+      link.href=svgUrl(layerSvg(patch,active));
+      link.download='reference-icon-'+(picker.selectedIndex+1)+'.svg';
+      link.click();
+    };
+    renderLayer();
+  }
+  picker.onchange=select;
+  select();
+}
+
 function applyReferences(items, failures = []) {
   references = items;
   referenceRoles = [...items].filter(item=>item.roles).sort((a,b)=>b.sampleCount-a.sampleCount)[0]?.roles || null;
   const rolesPanel=el('roles');
   rolesPanel.replaceChildren();
   rolesPanel.hidden=true;
+  showLayers(items);
   el('refs').replaceChildren(...items.map((item, index) => {
     const {markup, name} = item;
     const tile = document.createElement('span');
