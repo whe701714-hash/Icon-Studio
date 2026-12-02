@@ -4,45 +4,81 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
-<link rel="stylesheet" href="./studio.css?v=compact-workbench">
+<link rel="stylesheet" href="./studio.css?v=no-scroll-views">
 <header><span class="brand"><b>✳</b> Icon Studio</span><a href="https://github.com/whe701714-hash/Icon-Studio">GitHub</a></header>
 <main>
 <section class="intro"><h1>图标工作台</h1><p>上传参考图，确认风格，再填写要生成的图标。</p></section>
-<div class="workspace">
+<div class="workspace" data-mobile-panel="reference">
+<nav class="mobile-views view-tabs" aria-label="工作台区域"><button type="button" data-panel="reference" aria-pressed="true">参考与风格</button><button type="button" data-panel="generation" aria-pressed="false">新图标</button></nav>
 <section class="panel" tabindex="0" aria-labelledby="reference-heading">
 <h2 id="reference-heading">参考与风格</h2>
+<nav class="view-tabs" aria-label="参考与风格视图"><button type="button" data-view="upload" aria-pressed="true">参考图</button><button type="button" data-view="shape" aria-pressed="false">形态</button><button type="button" data-view="colors" aria-pressed="false">配色</button><button type="button" data-view="analysis" aria-pressed="false">色值</button><button type="button" data-view="layers" aria-pressed="false">图层</button></nav>
+<div data-pane="upload">
 <label class="drop" id="drop"><span>＋</span><strong>选择或拖入参考图</strong><small>SVG（1 MB 内）、PNG / JPEG / WebP（5 MB 内）</small><input id="files" type="file" accept=".svg,.png,.jpg,.jpeg,.webp,image/svg+xml,image/png,image/jpeg,image/webp" multiple></label>
 <p id="analysis" role="status">可上传参考，或先载入示例体验。</p>
 <button id="samples" class="secondary" type="button">载入示例</button>
-<div id="refs" class="tiles"></div><div id="palette-analysis" class="palette-analysis" aria-label="参考图颜色数量" hidden></div><div id="roles" class="roles" aria-label="识别出的颜色角色" hidden></div>
-<details id="layer-inspector" class="layer-inspector" hidden><summary>逐枚检查图层</summary><label>参考图标<select id="layer-icon"></select></label><div id="layer-preview" class="preview"></div><div id="layer-options" class="layer-options"></div><p id="layer-position"></p><button class="secondary" type="button" id="layer-export">下载图层 SVG</button></details>
-<form id="style"><fieldset class="grid style-fields"><legend>形态与尺寸</legend>
+<div id="refs" class="tiles"></div></div><div data-pane="analysis" hidden><div id="palette-analysis" class="palette-analysis" aria-label="参考图颜色数量" hidden></div><div id="roles" class="roles" aria-label="识别出的颜色角色" hidden></div>
+</div><div data-pane="layers" hidden><details id="layer-inspector" class="layer-inspector" hidden><summary>逐枚检查图层</summary><label>参考图标<select id="layer-icon"></select></label><div id="layer-preview" class="preview"></div><div id="layer-options" class="layer-options"></div><p id="layer-position"></p><button class="secondary" type="button" id="layer-export">下载图层 SVG</button></details></div>
+<form id="style" hidden><fieldset class="grid style-fields" data-pane="shape" hidden><legend>形态与尺寸</legend>
 <label>轮廓类型<select id="mode"><option value="line">线性</option><option value="duotone">面性</option><option value="hybrid">线面结合</option></select></label>
 <label>画板大小（px）<input id="size" type="number" value="24" min="12" max="128" required></label>
 <label class="line-control">线宽<input id="weight" type="number" value="2" min=".5" max="12" step=".1" required></label>
 <label>边缘留白（px）<input id="padding" type="number" value="2" min="0" max="24" step=".1" required></label>
 <label class="line-control">端点<select id="cap"><option value="round">圆形</option><option value="butt">平直</option><option value="square">方形</option></select></label>
 <label class="line-control">转角<select id="join"><option value="round">圆角</option><option value="miter">尖角</option><option value="bevel">截角</option></select></label>
-</fieldset><fieldset class="grid style-fields"><legend>生成配色</legend><div class="accent-spread palette-toolbar"><button id="palette-undo" class="secondary" type="button" disabled>撤回上一步</button><small id="color-action-status" role="status"></small></div><label>主体色 <span class="color-field"><input id="primary" type="color" value="#252642"><input id="primary-hex" class="hex-field" type="text" maxlength="7" aria-label="主体色 HEX"><button id="copy-primary" class="secondary color-copy" type="button" aria-label="复制主体色">复制</button></span><small>用于大面积外形或主描边</small></label>
+</fieldset><fieldset class="grid style-fields" data-pane="colors" hidden><legend>生成配色</legend><div class="accent-spread palette-toolbar"><button id="palette-undo" class="secondary" type="button" disabled>撤回上一步</button><small id="color-action-status" role="status"></small></div><label>主体色 <span class="color-field"><input id="primary" type="color" value="#252642"><input id="primary-hex" class="hex-field" type="text" maxlength="7" aria-label="主体色 HEX"><button id="copy-primary" class="secondary color-copy" type="button" aria-label="复制主体色">复制</button></span><small>用于大面积外形或主描边</small></label>
 <label class="line-control accent-toggle"><span>双色描边 <input id="use-accent" type="checkbox"></span></label>
 <label class="tone-control" hidden><span id="accent-label">浅层／辅助色</span><span class="color-field"><input id="accent" type="color" value="#bcb5ff"><input id="accent-hex" class="hex-field" type="text" maxlength="7" aria-label="辅助色 HEX"><button id="copy-accent" class="secondary color-copy" type="button" aria-label="复制辅助色">复制</button></span><small id="accent-help">用于高光、次要面或辅助线</small></label><label class="accent-toggle"><span><input id="use-detail-color" type="checkbox"> 使用独立点缀色</span></label><label id="detail-color-row" hidden>点缀色 <span class="color-field"><input id="detail-color" type="color" value="#252642"><input id="accent-primary-hex" type="text" maxlength="7" aria-label="修改点缀色 HEX"><button id="copy-detail-color" class="secondary color-copy" type="button" aria-label="复制点缀色">复制</button></span><small>用于小部件或角标</small></label><button id="accent-remove-first" class="secondary" type="button" hidden>移除首个点缀色</button><div id="accent-extra" class="accent-spread" hidden></div><div class="accent-spread"><label for="accent-new-hex">添加点缀色</label><div class="accent-item"><input id="accent-new-hex" type="text" maxlength="7" placeholder="#RRGGBB"><button id="accent-add" class="secondary" type="button">添加</button></div><small id="accent-feedback" role="status"></small></div></fieldset>
 </form>
 </section>
 <section class="panel" tabindex="0" aria-labelledby="generation-heading">
 <h2 id="generation-heading">新图标</h2>
+<nav class="view-tabs" aria-label="新图标视图"><button type="button" data-view="request" aria-pressed="true">生成设置</button><button type="button" data-view="result" aria-pressed="false">预览与下载</button></nav>
+<div data-pane="request">
 <form id="request">
 <label>图标名称<input id="name" required maxlength="80" placeholder="例如 归档"></label>
 <label>动作或用途 <small>可选</small><textarea id="purpose" maxlength="240" placeholder="例如 将记录移出当前列表并保留"></textarea></label>
 <div class="toolbar"><button class="primary" type="button" id="skill-generate" hidden>用 Kubai Skill 生成</button><button class="primary" id="generate">从图库生成</button></div>
 </form>
 <p id="public-generation-note" role="status">公开版支持参考图分析、图库构形匹配、配色调整和 SVG 下载。</p>
-<p id="result" role="status">生成的 SVG 将显示在这里。</p>
+</div><div data-pane="result" hidden><p id="result" role="status">生成的 SVG 将显示在这里。</p>
 <div id="candidates" class="tiles"></div>
 <p id="accent-preview-status" role="status"></p><div id="preview" class="preview"><span>等待生成</span></div>
-<div class="toolbar"><button class="secondary" id="theme" aria-pressed="false">深色背景</button><button class="secondary" id="download" disabled>下载 SVG</button></div>
+<div class="toolbar"><button class="secondary" id="theme" aria-pressed="false">深色背景</button><button class="secondary" id="download" disabled>下载 SVG</button></div></div>
 </section>
 </div>
 </main>
 <footer>图标几何来自 <a href="https://github.com/kubai087/kubai-icons">Kubai Icons</a> · <a href="./KUBAI-LICENSE.txt">MIT 许可</a></footer>
+<script type="module">
+const workspace = document.querySelector('.workspace');
+for (const panel of workspace.querySelectorAll('.panel')) {
+  const tabs = [...panel.querySelectorAll('[data-view]')];
+  const panes = panel.querySelectorAll('[data-pane]');
+  const styleForm = panel.querySelector('#style');
+  const show = view => {
+    for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
+    for (const pane of panes) pane.hidden = pane.dataset.pane !== view;
+    if (styleForm) styleForm.hidden = view !== 'shape' && view !== 'colors';
+  };
+  for (const tab of tabs) tab.onclick = () => show(tab.dataset.view);
+  if (!styleForm) {
+    const candidates = panel.querySelector('#candidates');
+    const showResult = () => show('result');
+    for (const button of panel.querySelectorAll('#generate, #skill-generate')) {
+      button.addEventListener('click', () => {
+        if (panel.querySelector('#name').value.trim()) showResult();
+      });
+    }
+    new MutationObserver(() => {
+      if (candidates.childElementCount) showResult();
+    }).observe(candidates, { childList: true });
+  }
+}
+const mobileTabs = [...workspace.querySelectorAll('[data-panel]')];
+for (const tab of mobileTabs) tab.onclick = () => {
+  workspace.dataset.mobilePanel = tab.dataset.panel;
+  for (const button of mobileTabs) button.setAttribute('aria-pressed', String(button === tab));
+};
+</script>
 <script type="module" src="./studio.js?v=skill-detail-contrast"></script>
 </html>
