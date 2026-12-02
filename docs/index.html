@@ -4,13 +4,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
-<link rel="stylesheet" href="./studio.css?v=color-history">
+<link rel="stylesheet" href="./studio.css?v=compact-workbench">
 <header><span class="brand"><b>✳</b> Icon Studio</span><a href="https://github.com/whe701714-hash/Icon-Studio">GitHub</a></header>
 <main>
-<section class="intro"><h1>给你的图标集，<br>补画下一枚。</h1><p>上传同一套图标作为参考，确认风格，再输入你要表达的功能。</p></section>
+<section class="intro"><h1>图标工作台</h1><p>上传参考图，确认风格，再填写要生成的图标。</p></section>
 <div class="workspace">
-<section class="panel">
-<h2>参考与风格</h2>
+<section class="panel" tabindex="0" aria-labelledby="reference-heading">
+<h2 id="reference-heading">参考与风格</h2>
 <label class="drop" id="drop"><span>＋</span><strong>选择或拖入参考图</strong><small>SVG（1 MB 内）、PNG / JPEG / WebP（5 MB 内）</small><input id="files" type="file" accept=".svg,.png,.jpg,.jpeg,.webp,image/svg+xml,image/png,image/jpeg,image/webp" multiple></label>
 <p id="analysis" role="status">可上传参考，或先载入示例体验。</p>
 <button id="samples" class="secondary" type="button">载入示例</button>
@@ -28,8 +28,8 @@
 <label class="tone-control" hidden><span id="accent-label">浅层／辅助色</span><span class="color-field"><input id="accent" type="color" value="#bcb5ff"><input id="accent-hex" class="hex-field" type="text" maxlength="7" aria-label="辅助色 HEX"><button id="copy-accent" class="secondary color-copy" type="button" aria-label="复制辅助色">复制</button></span><small id="accent-help">用于高光、次要面或辅助线</small></label><label class="accent-toggle"><span><input id="use-detail-color" type="checkbox"> 使用独立点缀色</span></label><label id="detail-color-row" hidden>点缀色 <span class="color-field"><input id="detail-color" type="color" value="#252642"><input id="accent-primary-hex" type="text" maxlength="7" aria-label="修改点缀色 HEX"><button id="copy-detail-color" class="secondary color-copy" type="button" aria-label="复制点缀色">复制</button></span><small>用于小部件或角标</small></label><button id="accent-remove-first" class="secondary" type="button" hidden>移除首个点缀色</button><div id="accent-extra" class="accent-spread" hidden></div><div class="accent-spread"><label for="accent-new-hex">添加点缀色</label><div class="accent-item"><input id="accent-new-hex" type="text" maxlength="7" placeholder="#RRGGBB"><button id="accent-add" class="secondary" type="button">添加</button></div><small id="accent-feedback" role="status"></small></div></fieldset>
 </form>
 </section>
-<section class="panel">
-<h2>新图标</h2>
+<section class="panel" tabindex="0" aria-labelledby="generation-heading">
+<h2 id="generation-heading">新图标</h2>
 <form id="request">
 <label>图标名称<input id="name" required maxlength="80" placeholder="例如 归档"></label>
 <label>动作或用途 <small>可选</small><textarea id="purpose" maxlength="240" placeholder="例如 将记录移出当前列表并保留"></textarea></label>
