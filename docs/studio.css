@@ -187,7 +187,7 @@ dialog .roles { margin-top: 6px; }
 body { grid-template-rows: 62px minmax(0,1fr) auto; }
 .topbar {
   display: grid;
-  grid-template-columns: minmax(155px,1fr) auto minmax(155px,1fr);
+  grid-template-columns: minmax(0,1fr) auto;
   align-items: center;
   gap: 12px;
   background: transparent;
@@ -208,30 +208,8 @@ body { grid-template-rows: 62px minmax(0,1fr) auto; }
   -webkit-backdrop-filter: saturate(155%) blur(16px);
   backdrop-filter: saturate(155%) blur(16px);
 }
-.glass-nav {
-  --selected: 1;
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(4,1fr);
-  width: clamp(315px, 33vw, 416px);
-  padding: 4px;
-  border-radius: 999px;
-  isolation: isolate;
-}
-.nav-selection {
-  position: absolute;
-  inset: 4px auto 4px 4px;
-  width: calc((100% - 8px) / 4);
-  border-radius: 999px;
-  transform: translateX(calc(var(--selected) * 100%));
-  background: rgba(255,255,255,.96);
-  box-shadow: 0 1px 4px #30284816, inset 0 0 0 1px #fff;
-  transition: transform 270ms var(--ease-glass);
-  z-index: -1;
-}
-.glass-nav button, .canvas-dock button { border: 0; border-radius: 999px; background: transparent; white-space: nowrap; }
-.glass-nav button { padding-inline: 3px; min-height: 32px; }
-.glass-nav button[aria-pressed="true"] { background: transparent; color: var(--accent); font-weight: 700; }
+.panel-switcher { display: none; }
+.canvas-dock button { border: 0; border-radius: 999px; background: transparent; white-space: nowrap; }
 main { padding-top: 0; }
 .workbench { grid-template-columns: minmax(240px,1fr) minmax(0,2fr) minmax(283px,1fr); gap: clamp(9px,1.25vw,20px); }
 .panel { border-radius: 20px; border-color: #fff; box-shadow: 0 2px 10px #25264207; }
@@ -316,7 +294,9 @@ dialog::backdrop { background: #25264242; }
 @media (max-width:840px), (max-height:570px) {
   body { grid-template-rows: auto minmax(0,1fr) auto; }
   .topbar { grid-template-columns: minmax(0,1fr) auto; padding-block: 5px 8px; gap: 5px; }
-  .glass-nav { grid-row: 2; grid-column: 1/-1; justify-self: center; width: min(100%,380px); }
+  .panel-switcher { display: flex; grid-row: 2; grid-column: 1/-1; justify-content: center; gap: 8px; }
+  .panel-switcher button { display: grid; place-items: center; width: 36px; height: 34px; padding: 0; }
+  .panel-switcher svg { width: 20px; height: 20px; }
   .top-actions { grid-row: 1; grid-column: 2; }
   .workbench { grid-template-columns: minmax(0,1fr); }
 }
