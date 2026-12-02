@@ -15,6 +15,7 @@ const port = Number((hosted && process.env.PORT) || process.env.ICON_STUDIO_PORT
 const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]);
 const dailyLimit = Number(process.env.ICON_STUDIO_DAILY_LIMIT || 30);
 if (hosted) {
+  origins.add('https://whe701714-hash.github.io');
   if (!zhipuKey) throw Error('请在服务端配置 ZHIPU_API_KEY。');
   if (!Number.isSafeInteger(dailyLimit) || dailyLimit < 1) throw Error('ICON_STUDIO_DAILY_LIMIT 必须是正整数。');
   if (process.env.RENDER_EXTERNAL_URL) origins.add(new URL(process.env.RENDER_EXTERNAL_URL).origin);
