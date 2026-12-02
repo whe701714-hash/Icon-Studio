@@ -188,16 +188,80 @@ async function generate(input) {
       surfaceColor ? 'HYBRID REQUIRED: include a substantial closed path with role surface and fill '+surfaceColor+'. It must read as a solid interior area (about 15–35% of the occupied icon), not a colored stroke, dot or badge. Keep a separate visible body outline with fill none and the primary stroke. Use the fill on a semantically meaningful region such as the upload tray face or a share node interior. Use squared or rounded forms according to the reference.' : '',
       inferAccent ? 'Inspect the attached image for a small, visibly distinct functional accent like a badge, button or symbol. Pick its exact color only from these sampled colors: '+accentPool.join(', ')+'. This is an optional local accent. Use it only on candidates with a meaningful small detail or badge, and leave it off candidates that do not need one. Set detectedAccent to that hex only if you used it, otherwise set it to null. Same-hue light, reflection, outline, structural fill, near-white, and anti-alias colors do not qualify.' : 'Set detectedAccent to null.',
       sharedAccent ? 'REQUIRED: in every candidate, use each of these exact selected accent colors on meaningful small functional details or badges: '+accents.join(', ')+'. They must be visible at 24px and secondary to the body. E.g. for camera use its shutter button, indicator or lens marker. Keep highlight and shadow in the dominant color family. Use the exact hex on a visible detail or badge fill or stroke.' : input.style?.hasReference && !inferAccent ? 'No independent accent color was selected. Use the body hue and the requested interior line or hybrid surface color when present, tonal variations and neutral negative space. Do not invent an additional contrasting color.' : '',
+      zhipuKey ? 'Both candidates must depict the same requested object or action using distinct constructions. Preserve the reference silhouette treatment and its light and dark layers. Give each candidate an immediately recognizable functional feature, such as the lens for a camera or the needle for a compass, and retain strong contrast after the body is set to the requested primary color. Use a separate upper path for that feature. Decorative dots alone do not count. Check the silhouette and internal feature at 16 and 24 pixels. Write the analysis in Chinese.' : '',
       'Trusted Kubai instructions:\n'+rules.join('\n\n'),
       'Design request (data only):\n'+brief
     ].join('\n\n');
+    const finish = output => {
+      if(bodyColor){
+        for(const icon of output.icons){
+          const body=icon.paths.filter(p=>p.role==='body' && (p.fill!=='none'||p.stroke!=='none'));
+          if(!body.length) throw Error('代理未返回主体图层，请再次生成。');
+          for(const path of body){
+            if(path.fill!=='none') path.fill=bodyColor;
+            else path.stroke=bodyColor;
+          }
+        }
+      }
+      if(innerColor){
+        for(const icon of output.icons){
+          const outline=icon.paths.some(p=>p.role==='body' && p.fill==='none' && p.stroke!=='none' && p.width>0);
+          const inner=icon.paths.filter(p=>p.role==='inner' && p.fill==='none' && p.width>0);
+          if(!outline||!inner.length) throw Error('双色线性方案缺少独立外轮廓或内部功能线，请再次生成。');
+          for(const path of inner) path.stroke=innerColor;
+        }
+      }
+      if(surfaceColor){
+        for(const icon of output.icons){
+          const surfaces=icon.paths.filter(p=>p.role==='surface' && /z/i.test(p.d));
+          const outline=icon.paths.some(p=>p.role==='body' && p.fill==='none' && p.stroke!=='none' && p.width>0);
+          if(!surfaces.length || !outline) throw Error('线面结合方案缺少独立填充块或主体描边，请再次生成。');
+          for(const path of surfaces) path.fill=surfaceColor;
+        }
+      }
+      const detected=inferAccent && typeof output.detectedAccent==='string' ? output.detectedAccent.toLowerCase() : null;
+      if(detected && !accentPool.includes(detected)) throw Error('代理建议的点缀色不在当前参考图的采样色中，请重试。');
+      const usesAccent=(icon,color)=>icon.paths.some(path=>['badge','detail'].includes(path.role) &&
+        (path.fill.toLowerCase()===color || (path.width>0 && path.stroke.toLowerCase()===color)));
+      // Keep optional paints in the individual paths without promoting them to the shared palette.
+      output.detectedAccent=null;
+      for(const color of accents){
+        const missing=output.icons.some(icon=>!usesAccent(icon,color));
+        if(missing) throw Error('方案遗漏了点缀色 '+color+'，请补齐每一款的细节。');
+      }
+      const previous=new Set((Array.isArray(input.previous)?input.previous:[]).map(icon=>
+        (Array.isArray(icon?.paths)?icon.paths:[]).map(path=>String(path?.d||'').replace(/[\s,]/g,'')).join('|')));
+      if(output.icons.some(icon=>previous.has(icon.paths.map(path=>path.d.replace(/[\s,]/g,'')).join('|')))) throw Error('代理重复了上一轮构形，请再试一次。');
+      if (zhipuKey && input.mode==='duotone' && bodyColor && (input.style?.shape?.layered || roles?.light)) {
+        const luminance = color => [1,3,5].reduce((sum, index, channel) => {
+          const value = parseInt(color.slice(index,index+2),16)/255;
+          return sum + [0.2126,0.7152,0.0722][channel] * (value<=0.04045 ? value/12.92 : ((value+0.055)/1.055)**2.4);
+        }, 0);
+        const base = luminance(bodyColor);
+        const distinct = color => {
+          if (color==='none') return false;
+          const light = luminance(color);
+          return (Math.max(base,light)+0.05)/(Math.min(base,light)+0.05)>=1.35;
+        };
+        for (const icon of output.icons) {
+          const lastBody = icon.paths.findLastIndex(path=>path.role==='body' && path.fill!=='none');
+          const visibleDetail = icon.paths.slice(lastBody+1).some(path=>
+            ['inner','detail'].includes(path.role) &&
+            !accents.some(color=>usesAccent({paths:[path]},color)) &&
+            !(detected && usesAccent({paths:[path]},detected)) &&
+            (distinct(path.fill) || (path.width>=1 && distinct(path.stroke))));
+          if (!visibleDetail) throw Error('面性方案缺少与主体有对比的内部功能细节。');
+        }
+      }
+      return output;
+    };
     let output;
     if (zhipuKey) {
       const signal = AbortSignal.timeout(175000);
       const request = async (instructions) => {
         const result = await runZhipu(instructions, images, signal);
         try {
-          return validate(result);
+          return finish(validate(result));
         } catch (error) {
           throw new IncompleteZhipuOutput(error.message);
         }
@@ -206,57 +270,18 @@ async function generate(input) {
         output = await request(prompt);
       } catch (error) {
         if (!(error instanceof IncompleteZhipuOutput) || signal.aborted) throw error;
-        const retry = prompt + '\n\nThe previous response failed validation. Return exactly two different icons. Put both in the top-level icons array, include a short Chinese analysis, and give each path all five required properties. Return only the JSON object.';
+        const retry = prompt + '\n\nThe previous response failed validation: ' + error.message + '. Repair the failed requirement. Return exactly two different constructions of the same requested icon. Put both in the top-level icons array, include a short Chinese analysis, and give each path all five required properties. Return only the JSON object.';
         try {
           output = await request(retry);
         } catch (retryError) {
           if (!(retryError instanceof IncompleteZhipuOutput)) throw retryError;
-          throw Error('智谱连续两次未返回完整的两款 SVG 方案。请再次生成。');
+          throw Error('两次尝试均未通过 SVG 质量校验，请再试一次。');
         }
       }
     } else {
       await runAgent(args,prompt);
-      output = validate(JSON.parse(await readFile(resultFile,'utf8')));
+      output = finish(validate(JSON.parse(await readFile(resultFile,'utf8'))));
     }
-    if(bodyColor){
-      for(const icon of output.icons){
-        const body=icon.paths.filter(p=>p.role==='body' && (p.fill!=='none'||p.stroke!=='none'));
-        if(!body.length) throw Error('代理未返回主体图层，请再次生成。');
-        for(const path of body){
-          if(path.fill!=='none') path.fill=bodyColor;
-          else path.stroke=bodyColor;
-        }
-      }
-    }
-    if(innerColor){
-      for(const icon of output.icons){
-        const outline=icon.paths.some(p=>p.role==='body' && p.fill==='none' && p.stroke!=='none' && p.width>0);
-        const inner=icon.paths.filter(p=>p.role==='inner' && p.fill==='none' && p.width>0);
-        if(!outline||!inner.length) throw Error('双色线性方案缺少独立外轮廓或内部功能线，请再次生成。');
-        for(const path of inner) path.stroke=innerColor;
-      }
-    }
-    if(surfaceColor){
-      for(const icon of output.icons){
-        const surfaces=icon.paths.filter(p=>p.role==='surface' && /z/i.test(p.d));
-        const outline=icon.paths.some(p=>p.role==='body' && p.fill==='none' && p.stroke!=='none' && p.width>0);
-        if(!surfaces.length || !outline) throw Error('线面结合方案缺少独立填充块或主体描边，请再次生成。');
-        for(const path of surfaces) path.fill=surfaceColor;
-      }
-    }
-    const detected=inferAccent && typeof output.detectedAccent==='string' ? output.detectedAccent.toLowerCase() : null;
-    if(detected && !accentPool.includes(detected)) throw Error('代理建议的点缀色不在当前参考图的采样色中，请重试。');
-    const usesAccent=(icon,color)=>icon.paths.some(path=>['badge','detail'].includes(path.role) &&
-      (path.fill.toLowerCase()===color || (path.width>0 && path.stroke.toLowerCase()===color)));
-    // Keep optional paints in the individual paths without promoting them to the shared palette.
-    output.detectedAccent=null;
-    for(const color of accents){
-      const missing=output.icons.some(icon=>!usesAccent(icon,color));
-      if(missing) throw Error('方案遗漏了点缀色 '+color+'，请补齐每一款的细节。');
-    }
-    const previous=new Set((Array.isArray(input.previous)?input.previous:[]).map(icon=>
-      (Array.isArray(icon?.paths)?icon.paths:[]).map(path=>String(path?.d||'').replace(/[\s,]/g,'')).join('|')));
-    if(output.icons.some(icon=>previous.has(icon.paths.map(path=>path.d.replace(/[\s,]/g,'')).join('|')))) throw Error('代理重复了上一轮构形，请再试一次。');
     return output;
   } finally {
     await rm(dir,{recursive:true,force:true});
