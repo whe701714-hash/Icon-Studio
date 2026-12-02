@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: icon-studio
+    runtime: node
+    branch: render-zhipu
+    plan: free
+    buildCommand: git clone --depth 1 https://github.com/kubai087/kubai-icons.git .kubai-icons
+    startCommand: node skill-server.mjs
+    healthCheckPath: /api/kubai
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: ICON_STUDIO_HOSTED
+        value: "1"
+      - key: ICON_STUDIO_SKILL_DIR
+        value: .kubai-icons
+      - key: ICON_STUDIO_DAILY_LIMIT
+        value: "30"
+      - key: ZHIPU_API_KEY
+        sync: false
