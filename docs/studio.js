@@ -1113,27 +1113,8 @@ async function generate(advance = false) {
   }
 }
 
-let skillEndpoint=['127.0.0.1','localhost','[::1]'].includes(location.hostname)?'/api/kubai':null;
-
-function setSkillEndpoint(endpoint){
-  skillEndpoint=endpoint;
-  el('skill-generate').hidden=!endpoint;
-  el('public-generation-note').hidden=Boolean(endpoint);
-  el('skill-generate').className='primary';
-  el('generate').className=endpoint?'secondary':'primary';
-}
-
-async function discoverSkillEndpoint(){
-  if(skillEndpoint){setSkillEndpoint(skillEndpoint);return;}
-  try{
-    const res=await fetch('./skill-service.json',{cache:'no-store',signal:AbortSignal.timeout(5000)});
-    if(!res.ok)return;
-    const {endpoint}=await res.json();
-    if(!endpoint)return;
-    const url=new URL(endpoint,location.href);
-    if(url.protocol!=='https:'||url.username||url.password||url.hash)return;
-    setSkillEndpoint(url.href);
-  }catch{}
+function localSkillEndpoint() {
+  return ['127.0.0.1','localhost','[::1]'].includes(location.hostname) ? '/api/kubai' : null;
 }
 
 async function referencePng(ref) {
@@ -1148,7 +1129,7 @@ async function referencePng(ref) {
 }
 
 async function generateWithSkill() {
-  const endpoint=skillEndpoint;
+  const endpoint=localSkillEndpoint();
   if(!endpoint)return;
   const name=el('name').value.trim();
   if(!name || !el('request').reportValidity() || !style.reportValidity()) return;
@@ -1191,7 +1172,7 @@ async function generateWithSkill() {
   }catch(error){
     if(current!==generation)return;
     el('result').textContent=error instanceof TypeError ?
-      '暂时无法连接 Skill 生成服务，请稍后再试。你仍可从图库生成。' : error.message;
+      '无法连接本机 Skill 服务。请运行 node skill-server.mjs，再打开 http://127.0.0.1:4189。' : error.message;
   }finally{
     button.disabled=false;
     if(current===generation)quick.disabled=false;
@@ -1216,8 +1197,173 @@ function showChoices() {
   render();
 }
 
+const skillEndpoint=localSkillEndpoint();
+el('skill-generate').hidden=!skillEndpoint;
 el('skill-generate').onclick=generateWithSkill;
-void discoverSkillEndpoint();
+el('public-generation-note').hidden=Boolean(skillEndpoint);
+if(skillEndpoint){
+  el('skill-generate').className='primary';
+  el('generate').className='secondary';
+}
+function paletteSnapshot(){
+  return {
+    primary:el('primary').value, auxiliary:el('accent').value,
+    twoTone:el('use-accent').checked, enabled:el('use-detail-color').checked,
+    first:el('detail-color').value, others:[...otherAccents], override:accentOverride
+  };
+}
+
+function restorePalette(state){
+  el('primary').value=state.primary;
+  el('accent').value=state.auxiliary;
+  el('use-accent').checked=state.twoTone;
+  el('use-detail-color').checked=state.enabled;
+  el('detail-color').value=state.first;
+  otherAccents=[...state.others];
+  accentOverride=state.override;
+}
+
+function recordPalette(group=null){
+  const next=paletteSnapshot();
+  if(paletteLast && JSON.stringify(paletteLast)!==JSON.stringify(next)){
+    if(!group || group!==paletteGroup){
+      paletteHistory.undo.push(paletteLast);
+      if(paletteHistory.undo.length>30) paletteHistory.undo.shift();
+    }
+    paletteLast=next;
+    paletteHistory.state=next;
+  }
+  paletteGroup=group;
+  el('palette-undo').disabled=!paletteHistory.undo.length;
+}
+
+function saveAccentEdits(group=null){
+  accentOverride=true;
+  recordPalette(group);
+}
+
+function changeAccentPalette(){
+  saveAccentEdits();
+  syncColorControls();
+  refreshCandidateImages();
+  render();
+}
+
+async function copyColor(color){
+  const text=color.toUpperCase();
+  try{
+    await navigator.clipboard.writeText(text);
+    el('color-action-status').textContent='已复制 '+text;
+  }catch{
+    const field=document.createElement('textarea');
+    field.value=text;
+    field.readOnly=true;
+    field.style.cssText='position:fixed;opacity:0;left:0;top:0';
+    const previous=document.activeElement;
+    document.body.append(field);
+    field.select();
+    let ok=false;
+    try{ok=document.execCommand('copy');}catch{}
+    field.remove();
+    previous?.focus();
+    el('color-action-status').textContent=ok?'已复制 '+text:'复制失败。色值为 '+text;
+  }
+}
+
+function copyButton(read,label){
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='secondary color-copy';
+  button.textContent='复制';
+  button.setAttribute('aria-label',label);
+  button.onclick=()=>copyColor(read());
+  return button;
+}
+
+function parseColor(text){
+  const value=text.trim();
+  return /^#?[0-9a-f]{6}$/i.test(value)?('#'+value.replace(/^#/,'')).toLowerCase():null;
+}
+
+function addManualAccent(color){
+  const enabled=el('use-detail-color');
+  const first=el('detail-color');
+  const normalized=color.toLowerCase();
+  if(!enabled.checked){enabled.checked=true;first.value=normalized;}
+  else if(first.value!==normalized && !otherAccents.includes(normalized)){
+    if(otherAccents.length>=2){el('accent-feedback').textContent='最多设置 3 个点缀色。';return;}
+    otherAccents.push(normalized);
+  }
+  el('accent-feedback').textContent='';
+  changeAccentPalette();
+}
+
+function renderAccentEditor(){
+  const enabled=el('use-detail-color').checked;
+  el('accent-extra').replaceChildren(...otherAccents.map((value,index)=>{
+    const row=document.createElement('div');
+    row.className='accent-item';
+    const input=document.createElement('input');
+    input.type='color';
+    input.value=value;
+    input.setAttribute('aria-label','修改点缀色 '+(index+2));
+    const text=document.createElement('input');
+    text.type='text';
+    text.maxLength=7;
+    text.className='hex-field';
+    text.setAttribute('aria-label','修改点缀色 '+(index+2)+' HEX');
+    text.value=value.toUpperCase();
+    const group='extra-'+index;
+    const update=(color)=>{
+      input.value=color;
+      otherAccents[index]=color;
+      saveAccentEdits(group);
+      refreshCandidateImages();
+      render();
+    };
+    input.oninput=event=>{
+      event.stopPropagation();
+      text.value=input.value.toUpperCase();
+      update(input.value);
+    };
+    input.onchange=event=>{event.stopPropagation();paletteGroup=null;};
+    text.oninput=event=>{
+      event.stopPropagation();
+      const color=parseColor(text.value);
+      if(color) update(color);
+    };
+    text.onchange=event=>{
+      event.stopPropagation();
+      const color=parseColor(text.value);
+      text.value=(color||otherAccents[index]).toUpperCase();
+      if(!color) el('accent-feedback').textContent='请输入 6 位 HEX 色值。';
+      else if(color!==otherAccents[index]) update(color);
+      paletteGroup=null;
+    };
+    const remove=document.createElement('button');
+    remove.type='button';
+    remove.className='secondary';
+    remove.textContent='删除';
+    remove.setAttribute('aria-label','删除点缀色 '+value);
+    remove.onclick=()=>{otherAccents.splice(index,1);changeAccentPalette();};
+    row.append(input,text,copyButton(()=>otherAccents[index],'复制点缀色 '+(index+2)),remove);
+    return row;
+  }));
+  el('accent-extra').hidden=!enabled;
+  el('accent-remove-first').hidden=!enabled;
+  el('accent-primary-hex').value=el('detail-color').value.toUpperCase();
+}
+
+function syncColorControls(){
+  el('accent-label').textContent=el('mode').value==='hybrid'?'实心填充色':el('mode').value==='line'?'内部功能线色':'浅层／辅助色';
+  el('accent-help').textContent=el('mode').value==='hybrid'?'用于闭合色块，轮廓使用主体色':el('mode').value==='line'?'用于内部符号和辅助线，外轮廓使用主体色':'用于高光、次要面或辅助线';
+  el('detail-color').disabled=!el('use-detail-color').checked;
+  el('detail-color-row').hidden=el('detail-color').disabled;
+  for(const id of ['primary','accent']) el(id+'-hex').value=el(id).value.toUpperCase();
+  renderAccentEditor();
+  el('palette-undo').disabled=!paletteHistory.undo.length;
+}
+
 el('files').onchange = event => { upload(event.target.files); event.target.value = ''; };
 el('drop').ondragover = event => event.preventDefault();
 el('drop').ondrop = event => { event.preventDefault(); upload(event.dataTransfer.files); };
