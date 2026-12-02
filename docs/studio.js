@@ -841,8 +841,8 @@ function drawSkill(icon, mode, options) {
       if(layer.role==='highlight' && icon.generatedAuxiliary && accent!==icon.generatedAuxiliary) return accent;
       return color;
     };
-    let fill=layer.role==='surface' ? accent : body && !outline ? primary : paint('fill');
-    let stroke=layer.role==='inner' ? (options.roles?.innerStroke||primary) : outline && layer.stroke!=='none' ? primary : paint('stroke');
+    let fill=layer.role==='surface' && mode==='hybrid' ? accent : body && !outline ? primary : paint('fill');
+    let stroke=layer.role==='inner' && mode==='line' && options.roles?.innerStroke ? options.roles.innerStroke : outline && layer.stroke!=='none' ? primary : paint('stroke');
     let width=layer.width;
     if(changed){
       const closed=/z/i.test(layer.d);
