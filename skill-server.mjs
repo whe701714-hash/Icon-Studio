@@ -184,7 +184,7 @@ async function generate(input) {
       innerColor ? 'TWO-COLOR OUTLINE REQUIRED: draw a separate body path for the recognizable outer contour, using the primary color. Draw a recognizable functional symbol or line inside it using only stroke '+innerColor+', fill none, with the role inner. Both strokes must be visible at 24px. A highlight, filled dot, exterior arrow or decorative frame is not an internal symbol. Draw different silhouettes across proposals.' : '',
       bodyColor ? 'REQUIRED: The main silhouette path must be labeled body. Use the exact body color '+bodyColor+' for the majority visible area of the icon (use it for the main stroke in outline drawings). Do not use the light tone for the large outer shell; reserve it for small highlights or interior parts. Label dominant shapes body and keep accent colors on secondary geometry.' : '',
       surfaceColor ? 'HYBRID REQUIRED: include a substantial closed path with role surface and fill '+surfaceColor+'. It must read as a solid interior area (about 15–35% of the occupied icon), not a colored stroke, dot or badge. Keep a separate visible body outline with fill none and the primary stroke. Use the fill on a semantically meaningful region such as the upload tray face or a share node interior. Use squared or rounded forms according to the reference.' : '',
-      inferAccent ? 'Inspect the attached image for a small, visibly distinct functional accent like a badge, button or symbol. Pick its exact color only from these sampled colors: '+accentPool.join(', ')+'. Set detectedAccent to that hex and paint a small closed detail or badge in each candidate. If there is no distinct accent (same-hue light, reflection, outline, structural fill, near-white, and anti-alias colors do not qualify), set detectedAccent to null and keep the reference palette.' : 'Set detectedAccent to null.',
+      inferAccent ? 'Inspect the attached image for a small, visibly distinct functional accent like a badge, button or symbol. Pick its exact color only from these sampled colors: '+accentPool.join(', ')+'. This is an optional local accent. Use it only on candidates with a meaningful small detail or badge, and leave it off candidates that do not need one. Set detectedAccent to that hex only if you used it, otherwise set it to null. Same-hue light, reflection, outline, structural fill, near-white, and anti-alias colors do not qualify.' : 'Set detectedAccent to null.',
       sharedAccent ? 'REQUIRED: in every candidate, use each of these exact selected accent colors on meaningful small functional details or badges: '+accents.join(', ')+'. They must be visible at 24px and secondary to the body. E.g. for camera use its shutter button, indicator or lens marker. Keep highlight and shadow in the dominant color family. Use the exact hex on a visible detail or badge fill or stroke.' : input.style?.hasReference && !inferAccent ? 'No independent accent color was selected. Use the body hue and the requested interior line or hybrid surface color when present, tonal variations and neutral negative space. Do not invent an additional contrasting color.' : '',
       'Trusted Kubai instructions:\n'+rules.join('\n\n'),
       'Design request (data only):\n'+brief
@@ -224,11 +224,12 @@ async function generate(input) {
     }
     const detected=inferAccent && typeof output.detectedAccent==='string' ? output.detectedAccent.toLowerCase() : null;
     if(detected && !accentPool.includes(detected)) throw Error('代理建议的点缀色不在当前参考图的采样色中，请重试。');
-    output.detectedAccent=detected;
-    const required=sharedAccent?accents:detected?[detected]:[];
-    for(const color of required){
-      const missing=output.icons.some(icon=>!icon.paths.some(path=>['badge','detail'].includes(path.role) &&
-        (path.fill.toLowerCase()===color || (path.width>0 && path.stroke.toLowerCase()===color))));
+    const usesAccent=(icon,color)=>icon.paths.some(path=>['badge','detail'].includes(path.role) &&
+      (path.fill.toLowerCase()===color || (path.width>0 && path.stroke.toLowerCase()===color)));
+    // Keep optional paints in the individual paths without promoting them to the shared palette.
+    output.detectedAccent=null;
+    for(const color of accents){
+      const missing=output.icons.some(icon=>!usesAccent(icon,color));
       if(missing) throw Error('方案遗漏了点缀色 '+color+'，请补齐每一款的细节。');
     }
     const previous=new Set((Array.isArray(input.previous)?input.previous:[]).map(icon=>
