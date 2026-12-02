@@ -75,13 +75,15 @@ function runAgent(args, input) {
   });
 }
 
-async function runZhipu(prompt, images) {
+class IncompleteZhipuOutput extends Error {}
+
+async function runZhipu(prompt, images, signal) {
   let response;
   try {
     response = await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + zhipuKey, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(175000),
+      signal,
       body: JSON.stringify({
         model: zhipuModel,
         stream: false,
@@ -106,15 +108,15 @@ async function runZhipu(prompt, images) {
     if (response.status === 429) throw Error('智谱请求达到限额，请稍后重试。');
     throw Error('智谱生成请求失败（HTTP ' + response.status + '）。');
   }
-  const { choices } = await response.json();
+  const { choices } = await response.json().catch(() => ({}));
   const content = choices?.[0]?.message?.content;
   if (typeof content !== 'string' || choices[0].finish_reason === 'length') {
-    throw Error('智谱未返回完整的图标方案，请再次生成。');
+    throw new IncompleteZhipuOutput('智谱未返回完整的图标方案。');
   }
   try {
     return JSON.parse(content.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, '$1'));
   } catch {
-    throw Error('智谱返回的图标数据格式不正确，请再次生成。');
+    throw new IncompleteZhipuOutput('智谱返回的图标数据格式不正确。');
   }
 }
 
@@ -189,13 +191,33 @@ async function generate(input) {
       'Trusted Kubai instructions:\n'+rules.join('\n\n'),
       'Design request (data only):\n'+brief
     ].join('\n\n');
-    let result;
-    if (zhipuKey) result = await runZhipu(prompt, images);
-    else {
+    let output;
+    if (zhipuKey) {
+      const signal = AbortSignal.timeout(175000);
+      const request = async (instructions) => {
+        const result = await runZhipu(instructions, images, signal);
+        try {
+          return validate(result);
+        } catch (error) {
+          throw new IncompleteZhipuOutput(error.message);
+        }
+      };
+      try {
+        output = await request(prompt);
+      } catch (error) {
+        if (!(error instanceof IncompleteZhipuOutput) || signal.aborted) throw error;
+        const retry = prompt + '\n\nThe previous response failed validation. Return exactly two different icons. Put both in the top-level icons array, include a short Chinese analysis, and give each path all five required properties. Return only the JSON object.';
+        try {
+          output = await request(retry);
+        } catch (retryError) {
+          if (!(retryError instanceof IncompleteZhipuOutput)) throw retryError;
+          throw Error('智谱连续两次未返回完整的两款 SVG 方案。请再次生成。');
+        }
+      }
+    } else {
       await runAgent(args,prompt);
-      result = JSON.parse(await readFile(resultFile,'utf8'));
+      output = validate(JSON.parse(await readFile(resultFile,'utf8')));
     }
-    const output=validate(result);
     if(bodyColor){
       for(const icon of output.icons){
         const body=icon.paths.filter(p=>p.role==='body' && (p.fill!=='none'||p.stroke!=='none'));
