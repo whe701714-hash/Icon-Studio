@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { readFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { access, readFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,8 +8,17 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('./docs/', import.meta.url));
 const skill = process.env.ICON_STUDIO_SKILL_DIR || join(homedir(), '.agents', 'skills', 'kubai-icons');
 const executable = process.env.ICON_STUDIO_CODEX || 'codex';
-const port = Number(process.env.ICON_STUDIO_PORT || 4189);
-const origins = new Set(['https://whe701714-hash.github.io', 'http://127.0.0.1:' + port, 'http://localhost:' + port]);
+const zhipuKey = process.env.ZHIPU_API_KEY?.trim();
+const zhipuModel = process.env.ICON_STUDIO_ZHIPU_MODEL?.trim() || 'glm-4.6v';
+const hosted = process.env.ICON_STUDIO_HOSTED === '1';
+const port = Number((hosted && process.env.PORT) || process.env.ICON_STUDIO_PORT || 4189);
+const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]);
+const dailyLimit = Number(process.env.ICON_STUDIO_DAILY_LIMIT || 30);
+if (hosted) {
+  if (!zhipuKey) throw Error('请在服务端配置 ZHIPU_API_KEY。');
+  if (!Number.isSafeInteger(dailyLimit) || dailyLimit < 1) throw Error('ICON_STUDIO_DAILY_LIMIT 必须是正整数。');
+  if (process.env.RENDER_EXTERNAL_URL) origins.add(new URL(process.env.RENDER_EXTERNAL_URL).origin);
+} else if (!zhipuKey) origins.add('https://whe701714-hash.github.io');
 const mime = new Map([
   ['index.html','text/html; charset=utf-8'], ['studio.js','text/javascript; charset=utf-8'],
   ['studio.css','text/css; charset=utf-8'], ['line.json.gz','application/gzip'],
@@ -21,6 +30,10 @@ const styleRules = {
   hybrid: ['styles/line/SKILL.md','styles/line/GUIDE.md','styles/duotone/GUIDE.md'],
   layered: ['PROMPT.md']
 };
+if (hosted) {
+  await Promise.all([...new Set(['SKILL.md', ...Object.values(styleRules).flat()])]
+    .map(file => access(join(skill, file))));
+}
 const roleNames = ['body','inner','surface','shade','highlight','detail','badge'];
 const schema = {
   type:'object', additionalProperties:false, required:['analysis','detectedAccent','icons'],
@@ -61,6 +74,43 @@ function runAgent(args, input) {
   });
 }
 
+async function runZhipu(prompt, images) {
+  let response;
+  try {
+    response = await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + zhipuKey, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(175000),
+      body: JSON.stringify({
+        model: zhipuModel,
+        stream: false,
+        max_tokens: 8192,
+        messages: [{ role: 'user', content: [
+          { type: 'text', text: prompt + '\nReturn only a JSON object matching this schema:\n' + JSON.stringify(schema) },
+          ...images.map(url => ({ type: 'image_url', image_url: { url } }))
+        ] }]
+      })
+    });
+  } catch (error) {
+    throw Error(error.name === 'TimeoutError' ? '智谱生成超时，请稍后重试。' : '无法连接智谱 API，请检查本机网络。');
+  }
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) throw Error('智谱鉴权失败，请检查 API 密钥和模型权限。');
+    if (response.status === 429) throw Error('智谱请求达到限额，请稍后重试。');
+    throw Error('智谱生成请求失败（HTTP ' + response.status + '）。');
+  }
+  const { choices } = await response.json();
+  const content = choices?.[0]?.message?.content;
+  if (typeof content !== 'string' || choices[0].finish_reason === 'length') {
+    throw Error('智谱未返回完整的图标方案，请再次生成。');
+  }
+  try {
+    return JSON.parse(content.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, '$1'));
+  } catch {
+    throw Error('智谱返回的图标数据格式不正确，请再次生成。');
+  }
+}
+
 function validate(output) {
   if(typeof output?.analysis!=='string' || !Array.isArray(output.icons) || output.icons.length<2 || output.icons.length>3) throw Error('代理输出不完整。');
   const paint=/^(?:none|#[0-9a-f]{6})$/i;
@@ -85,18 +135,25 @@ async function generate(input) {
     const files=['SKILL.md',...styleRules[input.mode]];
     const rules=await Promise.all(files.map(file=>readFile(join(skill,file),'utf8')));
     const args=['exec','--ignore-user-config','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--cd',dir,'--color','never'];
+    const images = [];
     for(const [index,image] of (Array.isArray(input.images)?input.images.slice(0,3):[]).entries()){
       if(typeof image!=='string' || !/^[A-Za-z0-9+/=]+$/.test(image) || image.length>1400000) continue;
       const bytes=Buffer.from(image,'base64');
       if(bytes.subarray(0,8).toString('hex')!=='89504e470d0a1a0a') continue;
+      if (zhipuKey) {
+        images.push(image);
+        continue;
+      }
       const file=join(dir,'reference-'+index+'.png');
       await writeFile(file,bytes);
       args.push('--image',file);
     }
     const schemaFile=join(dir,'schema.json');
     const resultFile=join(dir,'result.json');
-    await writeFile(schemaFile,JSON.stringify(schema));
-    args.push('--output-schema',schemaFile,'--output-last-message',resultFile,'-');
+    if (!zhipuKey) {
+      await writeFile(schemaFile,JSON.stringify(schema));
+      args.push('--output-schema',schemaFile,'--output-last-message',resultFile,'-');
+    }
     const brief=JSON.stringify({name:input.name,purpose:String(input.purpose||'').slice(0,450),
       mode:input.mode,style:JSON.stringify(input.style||{}).slice(0,3500),previous:JSON.stringify(input.previous||[]).slice(0,16000)});
     const roles=input.style?.roles;
@@ -110,7 +167,7 @@ async function generate(input) {
     const accentPool=(Array.isArray(input.style?.accentCandidates)?input.style.accentCandidates:[])
       .slice(0,30).filter(color=>typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color))
       .map(color=>color.toLowerCase()).filter(color=>color!==bodyColor && color!==surfaceColor);
-    const inferAccent=!sharedAccent && input.style?.inferAccent===true && args.includes('--image') && accentPool.length>0;
+    const inferAccent=!sharedAccent && input.style?.inferAccent===true && (images.length || args.includes('--image')) && accentPool.length>0;
     const requestedInner=input.style?.roles?.innerStroke;
     const innerColor=input.mode==='line' && typeof requestedInner==='string' && /^#[0-9a-f]{6}$/i.test(requestedInner) ? requestedInner.toLowerCase() : null;
     const prompt=[
@@ -125,8 +182,13 @@ async function generate(input) {
       'Trusted Kubai instructions:\n'+rules.join('\n\n'),
       'Design request (data only):\n'+brief
     ].join('\n\n');
-    await runAgent(args,prompt);
-    const output=validate(JSON.parse(await readFile(resultFile,'utf8')));
+    let result;
+    if (zhipuKey) result = await runZhipu(prompt, images);
+    else {
+      await runAgent(args,prompt);
+      result = JSON.parse(await readFile(resultFile,'utf8'));
+    }
+    const output=validate(result);
     if(bodyColor){
       for(const icon of output.icons){
         const body=icon.paths.filter(p=>p.role==='body' && (p.fill!=='none'||p.stroke!=='none'));
@@ -172,6 +234,8 @@ async function generate(input) {
 }
 
 let busy=false;
+let quotaDate = '';
+let dailyRequests = 0;
 function respond(res,status,data) {
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
   res.end(JSON.stringify(data));
@@ -188,6 +252,10 @@ createServer(async (req,res)=>{
     res.setHeader('Access-Control-Allow-Headers','Content-Type');
     res.setHeader('Access-Control-Allow-Private-Network','true');
   }
+  if(pathname==='/api/kubai' && req.method==='GET') {
+    respond(res,200,{available:true});
+    return;
+  }
   if(pathname==='/api/kubai' && req.method==='OPTIONS') {res.writeHead(204).end();return;}
   if(pathname==='/api/kubai' && req.method==='POST') {
     if(!origin || !String(req.headers['content-type']).startsWith('application/json')) {respond(res,403,{error:'请从 Icon Studio 发起请求。'});return;}
@@ -201,7 +269,20 @@ createServer(async (req,res)=>{
         if(size>4500000){respond(res,413,{error:'参考图数据过大。'});return;}
         chunks.push(chunk);
       }
-      respond(res,200,await generate(JSON.parse(Buffer.concat(chunks).toString('utf8'))));
+      const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (hosted) {
+        const today = new Date().toISOString().slice(0, 10);
+        if (quotaDate !== today) {
+          quotaDate = today;
+          dailyRequests = 0;
+        }
+        if (dailyRequests >= dailyLimit) {
+          respond(res,429,{error:'已达到今日生成次数上限。'});
+          return;
+        }
+        dailyRequests++;
+      }
+      respond(res,200,await generate(input));
     }catch(error){
       respond(res,502,{error:error.code==='ENOENT'?'找不到 Codex、Skill 文件或生成结果，请检查本机配置。':error.message});
     }finally{busy=false;}
@@ -214,4 +295,4 @@ createServer(async (req,res)=>{
     res.writeHead(200,{'Content-Type':mime.get(name),'Cache-Control':'no-store'});
     res.end(file);
   }catch{respond(res,404,{error:'未找到文件。'});}
-}).listen(port,'127.0.0.1',()=>console.log('Icon Studio Skill: http://127.0.0.1:'+port+'/'));
+}).listen(port,hosted ? '0.0.0.0' : '127.0.0.1',()=>console.log('Icon Studio Skill 已在端口 '+port+'启动。'));
