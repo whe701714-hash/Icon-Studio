@@ -275,7 +275,7 @@ async function generate(input) {
           output = await request(retry);
         } catch (retryError) {
           if (!(retryError instanceof IncompleteZhipuOutput)) throw retryError;
-          throw Error('两次尝试均未通过 SVG 质量校验，请再试一次。');
+          throw Error('两次尝试均未通过 SVG 质量校验。' + retryError.message);
         }
       }
     } else {
