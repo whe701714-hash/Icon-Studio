@@ -19,3 +19,56 @@
 .accent-spread{grid-column:1/-1;display:grid;gap:6px}.accent-item{display:flex;gap:8px;align-items:center}.accent-item input[type=color]{width:42px}.accent-item button{flex-shrink:0}.color-field input[type=text]{height:34px;padding:3px 5px;font-family:ui-monospace,monospace}.palette-analysis .roles button{display:inline-flex;align-items:center;gap:5px;background:#f5f4fa;font-size:.8rem;padding:4px 7px}.palette-analysis .roles button:hover{background:#eae5ff}
 
 .palette-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.color-field{grid-template-columns:42px minmax(0,1fr) auto}.color-copy{padding:5px 8px;font-size:.85rem}.accent-item .hex-field{min-width:0;max-width:9rem;font-family:ui-monospace,monospace}.palette-analysis .roles .swatch-actions{gap:2px;padding:0}.swatch-actions .color-copy{border-left:1px solid #e4e3ef}
+
+html, body { overflow: hidden; }
+body {
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+header { height: 44px; }
+.brand { font-size: 1rem; }
+main {
+  width: 100%;
+  max-width: 1440px;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-inline: clamp(12px, 3vw, 28px);
+  margin: 0 auto;
+}
+.intro { padding: 12px 0 10px; }
+.intro h1 {
+  font-size: clamp(1.25rem, 2.4vw, 1.65rem);
+  line-height: 1.2;
+  letter-spacing: normal;
+}
+.intro p { margin: 4px 0 0; font-size: .85rem; }
+.workspace { min-height: 0; gap: 12px; }
+.panel {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border-radius: 14px;
+  padding: 14px;
+}
+.panel:focus-visible { outline-offset: -3px; }
+.panel h2 { font-size: 1rem; margin-bottom: 10px; }
+.drop { padding: 8px; gap: 2px; }
+.drop span { font-size: 1.2rem; line-height: 1.2; }
+form { gap: 8px; }
+label { gap: 4px; }
+input, textarea, select { padding: 6px 8px; }
+textarea { min-height: 56px; }
+p[role=status] { margin: 8px 0; }
+p[role=status]:empty { display: none; }
+#style fieldset:first-child { display: grid; gap: 6px 10px; }
+.preview { min-height: 96px; margin: 8px 0; gap: 12px; }
+footer { padding: 5px 12px; font-size: .75rem; }
+
+@media (max-width: 740px) {
+  .workspace { overflow: auto; overscroll-behavior: contain; }
+  .panel { overflow: visible; }
+}
