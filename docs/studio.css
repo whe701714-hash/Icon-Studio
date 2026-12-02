@@ -313,44 +313,6 @@ dialog {
 dialog[open] { opacity: 1; scale: 1; }
 @starting-style { dialog[open] { opacity: 0; scale: .97; } }
 dialog::backdrop { background: #25264242; }
-.landing {
-  min-width: 0;
-  height: 100%;
-  max-width: 1050px;
-  margin: 0 auto;
-  padding: clamp(12px,4vw,42px);
-  display: grid;
-  grid-template-columns: minmax(0,1fr) minmax(0,.82fr);
-  align-items: center;
-  gap: clamp(18px,5vw,72px);
-}
-.show-home .topbar { grid-template-columns: 1fr 1fr; }
-.landing h1 { font-size: clamp(33px,5.5vw,73px); line-height: 1.12; letter-spacing: -.057em; }
-.landing p { color: var(--muted); margin-block: 14px 23px; font-size: clamp(13px,1.5vw,17px); }
-.start-button { display: inline-flex; align-items: center; gap: 18px; padding: 10px 16px; border-radius: 999px; font-weight: 700; text-decoration: none; transition: background-color 180ms; }
-.start-button:hover { background-color: #fff; }
-.landing-art {
-  display: grid;
-  grid-template-columns: repeat(2,minmax(0,1fr));
-  gap: clamp(9px,2vw,19px);
-  width: min(100%,360px);
-  justify-self: center;
-}
-.art-tile {
-  display: grid;
-  place-items: center;
-  aspect-ratio: 1;
-  border-radius: 29%;
-  background: var(--tile);
-  color: var(--ink);
-  border: 1px solid #fffd;
-  box-shadow: inset 0 1px 0 #fffa, 0 5px 13px #24244010;
-}
-.art-tile svg { width: 59%; height: 59%; }
-.mint { --tile: #e1f4eb; --ink: #297957; }
-.iris { --tile: #eee6fc; --ink: #6e48b6; }
-.sky { --tile: #e2efff; --ink: #3968a7; }
-.peach { --tile: #ffedde; --ink: #ab632e; }
 @media (max-width:840px), (max-height:570px) {
   body { grid-template-rows: auto minmax(0,1fr) auto; }
   .topbar { grid-template-columns: minmax(0,1fr) auto; padding-block: 5px 8px; gap: 5px; }
@@ -359,15 +321,7 @@ dialog::backdrop { background: #25264242; }
   .workbench { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-width:560px) {
-  .landing { grid-template-columns: minmax(0,1fr); align-content: center; gap: 18px; text-align: center; }
-  .landing-art { width: min(74%,168px); }
-  .landing p { margin-block: 8px 12px; }
   #integration-state { font-size: 11px; }
-}
-@media (max-height:520px) {
-  .landing-art { width: min(70%,160px); }
-  .landing h1 { font-size: clamp(28px,5vw,52px); }
-  .landing p { margin-block: 5px 9px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; }
