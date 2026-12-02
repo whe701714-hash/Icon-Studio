@@ -1113,9 +1113,7 @@ async function generate(advance = false) {
   }
 }
 
-function localSkillEndpoint() {
-  return ['127.0.0.1','localhost','[::1]'].includes(location.hostname) ? '/api/kubai' : null;
-}
+let skillEndpoint = ['127.0.0.1','localhost','[::1]'].includes(location.hostname) ? '/api/kubai' : null;
 
 async function referencePng(ref) {
   const img=image(ref.markup,1,ref.name);
@@ -1129,7 +1127,7 @@ async function referencePng(ref) {
 }
 
 async function generateWithSkill() {
-  const endpoint=localSkillEndpoint();
+  const endpoint=skillEndpoint;
   if(!endpoint)return;
   const name=el('name').value.trim();
   if(!name || !el('request').reportValidity() || !style.reportValidity()) return;
@@ -1197,13 +1195,23 @@ function showChoices() {
   render();
 }
 
-const skillEndpoint=localSkillEndpoint();
-el('skill-generate').hidden=!skillEndpoint;
 el('skill-generate').onclick=generateWithSkill;
-el('public-generation-note').hidden=Boolean(skillEndpoint);
-if(skillEndpoint){
-  el('skill-generate').className='primary';
-  el('generate').className='secondary';
+function showSkillAvailability() {
+  el('skill-generate').hidden = !skillEndpoint;
+  el('public-generation-note').hidden = Boolean(skillEndpoint);
+  if (skillEndpoint) {
+    el('skill-generate').className = 'primary';
+    el('generate').className = 'secondary';
+  }
+}
+showSkillAvailability();
+if (!skillEndpoint && location.protocol === 'https:' && !location.hostname.endsWith('.github.io')) {
+  fetch('/api/kubai', { signal: AbortSignal.timeout(5000) }).then(async response => {
+    if (response.ok && (await response.json()).available === true) {
+      skillEndpoint = '/api/kubai';
+      showSkillAvailability();
+    }
+  }).catch(() => {});
 }
 function paletteSnapshot(){
   return {
