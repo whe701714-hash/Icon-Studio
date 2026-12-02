@@ -72,3 +72,40 @@ footer { padding: 5px 12px; font-size: .75rem; }
   .workspace { overflow: auto; overscroll-behavior: contain; }
   .panel { overflow: visible; }
 }
+
+/* Switch between views while the workspace stays fixed. */
+.workspace, .workspace .panel { overflow: clip; }
+.workspace .panel { scrollbar-gutter: auto; }
+.view-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; }
+.view-tabs button { padding: 4px 8px; color: #423080; background: #f5f4fa; font-size: .82rem; }
+.view-tabs button[aria-pressed="true"] { background: #593bcd; color: #fff; }
+.mobile-views { display: none; }
+#style fieldset { margin-top: 0; }
+#style fieldset[data-pane="colors"] { padding: 6px 8px; }
+#style fieldset[data-pane="colors"] label { gap: 2px; }
+#style fieldset[data-pane="colors"] small { font-size: .73rem; }
+[data-pane="analysis"] .swatch-actions { margin-block: 0; }
+#analysis, #result { max-height: 6em; overflow: clip; }
+#refs { gap: 4px; }
+#refs .reference { min-height: 32px; padding: 3px; }
+#refs .reference-select, #refs .remove { min-width: 26px; width: 26px; min-height: 26px; height: 26px; }
+#preview { gap: 8px; min-height: 70px; }
+@media (max-width: 740px) {
+  .workspace {
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 4px;
+  }
+  .mobile-views { display: flex; margin-bottom: 0; }
+  [data-mobile-panel="reference"] .panel[aria-labelledby="generation-heading"],
+  [data-mobile-panel="generation"] .panel[aria-labelledby="reference-heading"] { display: none; }
+}
+@media (max-height: 620px) {
+  header { height: 34px; }
+  .intro { padding-block: 6px; }
+  .intro p { display: none; }
+  .workspace .panel { padding: 8px; }
+  .panel h2 { margin-bottom: 4px; }
+  .view-tabs { margin-bottom: 4px; }
+  #analysis, #result { max-height: 4.5em; }
+  #candidates .tile { min-height: 46px; }
+}
