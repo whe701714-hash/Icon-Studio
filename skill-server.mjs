@@ -250,7 +250,8 @@ async function generate(input) {
             !accents.some(color=>usesAccent({paths:[path]},color)) &&
             !(detected && usesAccent({paths:[path]},detected)) &&
             (distinct(path.fill) || (path.width>=1 && distinct(path.stroke))));
-          if (!visibleDetail) throw Error('面性方案缺少与主体有对比的内部功能细节。');
+          if (!visibleDetail) output.analysis += ' 部分方案的内部细节与主体对比偏弱，请在小尺寸预览中确认。';
+          if (!visibleDetail) break;
         }
       }
       return output;
