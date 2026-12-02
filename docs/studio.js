@@ -1113,7 +1113,10 @@ async function generate(advance = false) {
   }
 }
 
-function localSkillEndpoint() {
+function resolveSkillEndpoint() {
+  if (location.origin === 'https://whe701714-hash.github.io' && location.pathname.startsWith('/Icon-Studio/')) {
+    return 'https://icon-studio.onrender.com/api/kubai';
+  }
   return ['127.0.0.1','localhost','[::1]'].includes(location.hostname) ? '/api/kubai' : null;
 }
 
@@ -1129,7 +1132,7 @@ async function referencePng(ref) {
 }
 
 async function generateWithSkill() {
-  const endpoint=localSkillEndpoint();
+  const endpoint=resolveSkillEndpoint();
   if(!endpoint)return;
   const name=el('name').value.trim();
   if(!name || !el('request').reportValidity() || !style.reportValidity()) return;
@@ -1148,7 +1151,7 @@ async function generateWithSkill() {
     if(current!==generation)return;
     const applied=settings();
     const request=await fetch(endpoint,{
-      method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(195000),
+      method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(endpoint.startsWith('https:') ? 245000 : 195000),
       body:JSON.stringify({name,purpose,mode,style:applied,images,previous:skillHistory})
     });
     const data=await request.json();
@@ -1172,7 +1175,7 @@ async function generateWithSkill() {
   }catch(error){
     if(current!==generation)return;
     el('result').textContent=error instanceof TypeError ?
-      '无法连接本机 Skill 服务。请运行 node skill-server.mjs，再打开 http://127.0.0.1:4189。' : error.message;
+      (endpoint.startsWith('https:') ? '无法连接 Skill 服务。服务可能正在唤醒，请稍后再试。' : '无法连接本机 Skill 服务。请运行 node skill-server.mjs，再打开 http://127.0.0.1:4189。') : error.message;
   }finally{
     button.disabled=false;
     if(current===generation)quick.disabled=false;
@@ -1197,7 +1200,7 @@ function showChoices() {
   render();
 }
 
-const skillEndpoint=localSkillEndpoint();
+const skillEndpoint=resolveSkillEndpoint();
 el('skill-generate').hidden=!skillEndpoint;
 el('skill-generate').onclick=generateWithSkill;
 el('public-generation-note').hidden=Boolean(skillEndpoint);
