@@ -96,7 +96,13 @@ async function runZhipu(prompt, images) {
     throw Error(error.name === 'TimeoutError' ? '智谱生成超时，请稍后重试。' : '无法连接智谱 API，请检查本机网络。');
   }
   if (!response.ok) {
-    if (response.status === 401 || response.status === 403) throw Error('智谱鉴权失败，请检查 API 密钥和模型权限。');
+    if (response.status === 401 || response.status === 403) {
+      const failure = await response.json().catch(() => null);
+      const rawCode = String(failure?.error?.code ?? '');
+      const code = /^\d{3,8}$/.test(rawCode) ? ' / 智谱错误码 ' + rawCode : '';
+      const reason = response.status === 401 ? '智谱未通过密钥验证，请在 Render 检查完整的模型 API 密钥。' : '智谱拒绝访问，请在开放平台检查当前模型的调用权限。';
+      throw Error(reason + '（HTTP ' + response.status + code + '）');
+    }
     if (response.status === 429) throw Error('智谱请求达到限额，请稍后重试。');
     throw Error('智谱生成请求失败（HTTP ' + response.status + '）。');
   }
