@@ -394,3 +394,25 @@ main { padding:clamp(16px,2.6vw,42px); }
 .canvas-stage .artboard,
 .canvas-stage:has(#preview.dark) .artboard { background: transparent; box-shadow: none; }
 .canvas-stage[data-state="empty"] #canvas-empty { display: none; }
+
+.canvas-stage .artboard,
+.canvas-stage:has(#preview.dark) .artboard {
+  background: transparent; border: 0; border-radius: 0; box-shadow: none;
+}
+.artboard::before, .artboard::after { content: none; }
+.canvas-stage[data-state="empty"] #canvas-empty:not([hidden]) { display: grid; }
+.generation-panel { grid-template-rows: auto auto minmax(0,1fr) auto; }
+.generation-panel[data-settings="colors"] .generate-toolbar { grid-row: auto; }
+.editor-content { min-height: 0; overflow: auto; align-content: start; display: grid; gap: 12px; }
+.inline-detail { min-width: 0; }
+.inline-detail .dialog-heading { margin-bottom: 9px; }
+.reference-panel.show-analysis > .group,
+.reference-panel.show-analysis > .style-features,
+.reference-panel.show-analysis > .style-colors,
+.reference-panel.show-analysis > .shape-entry { display: none; }
+#reference-dialog { overflow: auto; min-height: 0; }
+#shape-dialog fieldset { display:grid; gap:9px; }
+@media (max-width:840px), (max-height:570px) {
+  .workbench[data-active="generation"] .generation-panel .palette-group:not([hidden]) { display: grid; }
+  .generation-panel .editor-content { flex:1; }
+}
