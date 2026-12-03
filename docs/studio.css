@@ -416,3 +416,6 @@ main { padding:clamp(16px,2.6vw,42px); }
   .workbench[data-active="generation"] .generation-panel .palette-group:not([hidden]) { display: grid; }
   .generation-panel .editor-content { flex:1; }
 }
+
+.color-feedback { position:fixed; z-index:5; bottom:14px; left:50%; transform:translateX(-50%); padding:7px 13px; border-radius:999px; background:#372858; color:#fff; font-size:12px; opacity:0; pointer-events:none; }
+.color-feedback.show-feedback { opacity:1; }
