@@ -389,3 +389,8 @@ main { padding:clamp(16px,2.6vw,42px); }
 .swatch-strip { display:flex;align-items:end;gap:8px; }
 #open-palette { width:33px;height:33px;padding:0;border-radius:10px; }
 @media (prefers-reduced-motion:reduce) { .segments::before { transition:none; } }
+
+/* Let the artwork sit directly on the canvas. */
+.canvas-stage .artboard,
+.canvas-stage:has(#preview.dark) .artboard { background: transparent; box-shadow: none; }
+.canvas-stage[data-state="empty"] #canvas-empty { display: none; }
