@@ -182,10 +182,12 @@ function rasterPalette(regions,pixels,stride,foreground) {
         if(Math.max(...rgb.map((value,k)=>Math.abs(value-pixels[j+k])))<=20) same++;
       }
       const key=rgb.map(n=>Math.round(n/10)).join(',');
-      const bin=bins.get(key)||{samples:0,stable:0,sum:[0,0,0],regions:new Set()};
-      bin.samples++;
-      if(same>=3){bin.stable++;bin.regions.add(index);}
-      rgb.forEach((v,k)=>bin.sum[k]+=v);
+      if(same<3) continue;
+      const bin=bins.get(key)||{stable:0,colors:new Map(),regions:new Set()};
+      bin.stable++;
+      bin.regions.add(index);
+      const exact=(rgb[0]<<16)|(rgb[1]<<8)|rgb[2];
+      bin.colors.set(exact,(bin.colors.get(exact)||0)+1);
       bins.set(key,bin);
     }
   }
@@ -194,7 +196,11 @@ function rasterPalette(regions,pixels,stride,foreground) {
   let stableTotal=0;
   for(const bin of ranked){
     stableTotal+=bin.stable;
-    const rgb=bin.sum.map(n=>Math.round(n/bin.samples));
+    let exact=0,best=0;
+    for(const [sample,count] of bin.colors){
+      if(count>best){exact=sample;best=count;}
+    }
+    const rgb=[exact>>16,(exact>>8)&255,exact&255];
     const lab=perceptual(rgb);
     let nearest,delta=.043;
     for(const cluster of clusters){
