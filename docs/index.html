@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
-<link rel="stylesheet" href="./studio.css?v=clean-canvas">
+<link rel="stylesheet" href="./studio.css?v=inline-controls">
 <script type="module" src="./studio.js?v=skill-detail-contrast"></script>
 <script type="module">
 const byId = id => document.getElementById(id);
@@ -16,7 +16,7 @@ const sectionButtons = [...nav.querySelectorAll('[data-section]')];
 
 function showSection(section) {
   workspace.dataset.active = section;
-  if (compact.matches && section === 'palette') selectSettings('colors');
+  if (compact.matches && section === 'palette') { workspace.dataset.active = 'generation'; selectSettings('colors'); }
   if (compact.matches && section === 'generation') selectSettings('brief');
   for (const button of sectionButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.section === section));
@@ -31,12 +31,25 @@ for (const button of sectionButtons) button.onclick = () => {
   }
 };
 
-for (const button of document.querySelectorAll('[data-open]')) {
-  button.onclick = () => byId(button.dataset.open).showModal();
+function openInline(id) {
+  if (id === 'reference-dialog') {
+    if (compact.matches) showSection('reference');
+    byId(id).hidden = false;
+    byId(id).closest('.reference-panel').classList.add('show-analysis');
+  } else {
+    if (compact.matches) showSection('generation');
+    selectSettings({ 'shape-dialog':'shape', 'accent-dialog':'colors', 'result-dialog':'result' }[id]);
+  }
+  byId(id).querySelector('button, input, select')?.focus({preventScroll:true});
 }
-for (const button of document.querySelectorAll('[data-close]')) {
-  button.onclick = () => button.closest('dialog').close();
-}
+for (const button of document.querySelectorAll('[data-open]')) button.onclick = () => openInline(button.dataset.open);
+for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => {
+  const detail = button.closest('.inline-detail');
+  if (detail.id === 'reference-dialog') {
+    detail.hidden = true;
+    detail.closest('.reference-panel').classList.remove('show-analysis');
+  } else selectSettings('brief');
+};
 
 function pager(id, render) {
   let index = 0;
@@ -197,7 +210,7 @@ const accentManager = byId('accent-manage');
 const removeAccent = byId('accent-remove-first');
 new MutationObserver(() => {
   accentManager.hidden = removeAccent.hidden;
-  if (removeAccent.hidden && byId('accent-dialog').open) byId('accent-dialog').close();
+  byId('accent-dialog').hidden = removeAccent.hidden || settingsPanel.dataset.settings !== 'colors';
 }).observe(removeAccent, { attributes: true, attributeFilter: ['hidden'] });
 
 addEventListener('resize', () => {
@@ -210,17 +223,17 @@ updatePreview();
 const settingsPanel = document.querySelector('.generation-panel');
 const settingsTabs = [...document.querySelectorAll('[data-setting]')];
 function selectSettings(view) {
-  if (view === 'shape') {
-    for (const tab of settingsTabs) tab.setAttribute('aria-pressed', String(tab.dataset.setting === view));
-    byId('shape-dialog').showModal();
-    return;
-  }
   settingsPanel.dataset.settings = view;
+  settingsPanel.querySelector('.semantic-group').hidden = view !== 'brief';
+  settingsPanel.querySelector('.palette-group').hidden = view !== 'colors';
+  byId('shape-dialog').hidden = view !== 'shape';
+  byId('accent-dialog').hidden = view !== 'colors' || removeAccent.hidden;
+  byId('result-dialog').hidden = view !== 'result';
   for (const tab of settingsTabs) tab.setAttribute('aria-pressed', String(tab.dataset.setting === view));
 }
 for (const tab of settingsTabs) tab.onclick = () => selectSettings(tab.dataset.setting);
 selectSettings('brief');
-byId('shape-dialog').addEventListener('close', () => selectSettings(settingsPanel.dataset.settings));
+
 byId('open-palette').onclick = () => {
   if (compact.matches) showSection('palette');
   else selectSettings('colors');
@@ -252,7 +265,7 @@ function syncSwatches() {
     button.type='button';
     button.style.backgroundColor=color.style.backgroundColor;
     button.setAttribute('aria-label','查看参考色 ' + color.style.backgroundColor);
-    button.onclick=()=>{ byId('reference-dialog').showModal(); document.querySelector('[data-analysis="swatches"]').click(); };
+    button.onclick=()=>{ openInline('reference-dialog'); document.querySelector('[data-analysis="swatches"]').click(); };
     return button;
   }));
 }
@@ -286,6 +299,17 @@ syncSwatches();
 </div>
 <div class="style-features" id="style-features" hidden><h3>风格特征</h3><div id="reference-summary"></div><span id="reference-dots" hidden></span></div>
 <div class="style-colors"><h3>主色与配色</h3><div class="swatch-strip"><div id="style-swatches"></div><button type="button" id="open-palette" aria-label="管理生成配色">＋</button></div></div>
+<section class="inline-detail" id="reference-dialog" aria-labelledby="reference-dialog-heading" hidden>
+<div class="dialog-heading"><h2 id="reference-dialog-heading">参考图分析</h2><button type="button" data-close aria-label="关闭">×</button></div>
+<nav class="dialog-tabs" aria-label="分析视图"><button type="button" data-analysis="summary" aria-pressed="true">摘要</button><button type="button" data-analysis="swatches" aria-pressed="false">色值</button><button type="button" data-analysis="layers" aria-pressed="false">图层</button></nav>
+<div data-analysis-pane="summary">
+  <p id="analysis" class="sr-only" role="status">可上传参考，或先载入示例体验。</p><p class="paged-text" id="analysis-page"></p>
+  <div id="roles" class="roles" aria-label="识别出的颜色角色" hidden></div>
+</div>
+<div data-analysis-pane="swatches" hidden><p id="swatches-empty">上传参考图后显示采样色。</p><div id="palette-analysis" class="palette-analysis" aria-label="参考图颜色数量" hidden></div></div>
+<div data-analysis-pane="layers" hidden><p id="layers-empty">当前参考图没有可检查的图层。</p><div id="layer-inspector" hidden><label>参考图标<select id="layer-icon"></select></label><div id="layer-preview" class="preview"></div><div id="layer-options" class="layer-options"></div><p id="layer-position"></p><button class="secondary" type="button" id="layer-export">下载图层 SVG</button></div></div>
+<div class="pager" id="analysis-pager" hidden><button type="button" id="analysis-prev" aria-label="上一页">‹</button><span id="analysis-count"></span><button type="button" id="analysis-next" aria-label="下一页">›</button></div>
+</section>
 <button class="shape-entry" type="button" data-open="shape-dialog">形态与尺寸 <span aria-hidden="true">⌄</span></button>
 </section>
 <section class="panel canvas-panel" aria-labelledby="canvas-heading">
@@ -301,6 +325,7 @@ syncSwatches();
 <section class="panel generation-panel" aria-labelledby="generation-heading">
 <h2 id="generation-heading" tabindex="-1"><span aria-hidden="true">✧</span> 新图标</h2>
 <div class="segments" role="group" aria-label="创作设置"><button type="button" data-setting="brief" aria-pressed="true">需求</button><button type="button" data-setting="shape" aria-pressed="false">形态</button><button type="button" data-setting="colors" aria-pressed="false">配色</button></div>
+<div class="editor-content">
 <div class="group semantic-group">
 
 <label>图标名称<input id="name" form="request" required maxlength="80" placeholder="例如 归档"></label>
@@ -312,37 +337,17 @@ syncSwatches();
 <label class="line-control accent-toggle"><span>双色描边 <input id="use-accent" type="checkbox"></span></label>
 <label class="tone-control" hidden><span id="accent-label">浅层／辅助色</span><span class="color-field"><input id="accent" type="color" value="#bcb5ff"><input id="accent-hex" class="hex-field" type="text" maxlength="7" aria-label="辅助色 HEX"><button id="copy-accent" class="secondary color-copy" type="button" aria-label="复制辅助色">复制</button></span><small id="accent-help" class="sr-only">用于高光、次要面或辅助线</small></label><label class="accent-toggle"><span><input id="use-detail-color" type="checkbox"> 使用独立点缀色</span></label><label id="detail-color-row" hidden>点缀色 <span class="color-field"><input id="detail-color" type="color" value="#252642"><input id="accent-primary-hex" type="text" maxlength="7" aria-label="修改点缀色 HEX"><button id="copy-detail-color" class="secondary color-copy" type="button" aria-label="复制点缀色">复制</button></span><small class="sr-only">用于小部件或角标</small></label><div class="accent-spread"><label for="accent-new-hex">添加点缀色</label><div class="accent-item"><input id="accent-new-hex" type="text" maxlength="7" placeholder="#RRGGBB"><button id="accent-add" class="secondary" type="button">添加</button></div><small id="accent-feedback" role="status"></small></div></fieldset>
 </div>
-<div class="generate-toolbar toolbar">
-<button class="primary" type="button" id="skill-generate" hidden>用 Kubai Skill 生成</button>
-<button class="secondary" id="generate" form="request" type="submit">从图库生成</button>
-</div>
-</section>
-</div>
-
-<dialog id="shape-dialog" aria-label="形态与尺寸"><div class="dialog-heading"><h2>形态与尺寸</h2><button type="button" data-close aria-label="关闭">×</button></div><div class="group shape-group"><fieldset class="grid style-fields"><legend class="sr-only">形态与尺寸</legend>
+<section class="inline-detail" id="shape-dialog" aria-label="形态与尺寸" hidden><div class="dialog-heading"><h2>形态与尺寸</h2><button type="button" data-close aria-label="关闭">×</button></div><div class="group shape-group"><fieldset class="grid style-fields"><legend class="sr-only">形态与尺寸</legend>
 <label>轮廓类型<select id="mode"><option value="line">线性</option><option value="duotone">面性</option><option value="hybrid">线面结合</option></select></label>
 <label>画板大小（px）<input id="size" type="number" value="24" min="12" max="128" required></label>
 <label class="line-control">线宽<input id="weight" type="number" value="2" min=".5" max="12" step=".1" required></label>
 <label>边缘留白（px）<input id="padding" type="number" value="2" min="0" max="24" step=".1" required></label>
 <label class="line-control">端点<select id="cap"><option value="round">圆形</option><option value="butt">平直</option><option value="square">方形</option></select></label>
-<label class="line-control">转角<select id="join"><option value="round">圆角</option><option value="miter">尖角</option><option value="bevel">截角</option></select></label></fieldset></div></dialog>
-<dialog id="reference-dialog" aria-labelledby="reference-dialog-heading">
-<div class="dialog-heading"><h2 id="reference-dialog-heading">参考图分析</h2><button type="button" data-close aria-label="关闭">×</button></div>
-<nav class="dialog-tabs" aria-label="分析视图"><button type="button" data-analysis="summary" aria-pressed="true">摘要</button><button type="button" data-analysis="swatches" aria-pressed="false">色值</button><button type="button" data-analysis="layers" aria-pressed="false">图层</button></nav>
-<div data-analysis-pane="summary">
-  <p id="analysis" class="sr-only" role="status">可上传参考，或先载入示例体验。</p><p class="paged-text" id="analysis-page"></p>
-  <div id="roles" class="roles" aria-label="识别出的颜色角色" hidden></div>
-</div>
-<div data-analysis-pane="swatches" hidden><p id="swatches-empty">上传参考图后显示采样色。</p><div id="palette-analysis" class="palette-analysis" aria-label="参考图颜色数量" hidden></div></div>
-<div data-analysis-pane="layers" hidden><p id="layers-empty">当前参考图没有可检查的图层。</p><div id="layer-inspector" hidden><label>参考图标<select id="layer-icon"></select></label><div id="layer-preview" class="preview"></div><div id="layer-options" class="layer-options"></div><p id="layer-position"></p><button class="secondary" type="button" id="layer-export">下载图层 SVG</button></div></div>
-<div class="pager" id="analysis-pager" hidden><button type="button" id="analysis-prev" aria-label="上一页">‹</button><span id="analysis-count"></span><button type="button" id="analysis-next" aria-label="下一页">›</button></div>
-</dialog>
-<dialog id="accent-dialog" aria-labelledby="accent-dialog-heading">
+<label class="line-control">转角<select id="join"><option value="round">圆角</option><option value="miter">尖角</option><option value="bevel">截角</option></select></label></fieldset></div></section><section class="inline-detail" id="accent-dialog" aria-labelledby="accent-dialog-heading" hidden>
 <div class="dialog-heading"><h2 id="accent-dialog-heading">点缀色</h2><button type="button" data-close aria-label="关闭">×</button></div>
 <button id="accent-remove-first" class="secondary" type="button" hidden>移除首个点缀色</button>
 <div id="accent-extra" class="accent-spread" hidden></div>
-</dialog>
-<dialog id="result-dialog" aria-labelledby="result-dialog-heading">
+</section><section class="inline-detail" id="result-dialog" aria-labelledby="result-dialog-heading" hidden>
 <div class="dialog-heading"><h2 id="result-dialog-heading">生成结果</h2><button type="button" data-close aria-label="关闭">×</button></div>
 <div class="credits"><div class="top-actions"><span id="integration-state" role="status"><i aria-hidden="true"></i><span id="integration-label"></span></span><a class="repo-link" href="https://github.com/whe701714-hash/Icon-Studio">GitHub ↗</a></div><a href="https://github.com/kubai087/kubai-icons">Kubai Icons</a> · <a href="./KUBAI-LICENSE.txt">MIT 许可</a></div>
 <p id="public-generation-note" role="status">当前可使用参考图分析、图库构形匹配、配色调整和 SVG 下载。</p>
@@ -350,7 +355,19 @@ syncSwatches();
 <p id="accent-preview-status" class="sr-only" role="status"></p>
 <p id="result-page" class="paged-text"></p>
 <div class="pager" id="result-pager" hidden><button type="button" id="result-prev" aria-label="上一页">‹</button><span id="result-count"></span><button type="button" id="result-next" aria-label="下一页">›</button></div>
-</dialog>
+</section>
+</div>
+<div class="generate-toolbar toolbar">
+<button class="primary" type="button" id="skill-generate" hidden>用 Kubai Skill 生成</button>
+<button class="secondary" id="generate" form="request" type="submit">从图库生成</button>
+</div>
+</section>
+</div>
+
+
+
+
+
 <p id="color-action-status" class="sr-only" role="status"></p>
 </form>
 </main>
