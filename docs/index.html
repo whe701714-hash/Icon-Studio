@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
-<link rel="stylesheet" href="./studio.css?v=sampled-color-copy">
+<link rel="stylesheet" href="./studio.css?v=color-review-flow">
 <script type="module" src="./studio.js?v=sampled-color-copy"></script>
 <script type="module">
 const byId = id => document.getElementById(id);
@@ -265,7 +265,11 @@ function syncSwatches() {
     const label=copy.getAttribute('aria-label');
     const button=document.createElement('button');
     button.type='button';
-    button.style.backgroundColor=sample.querySelector('i').style.backgroundColor;
+    const chip=document.createElement('i');
+    chip.style.backgroundColor=sample.querySelector('i').style.backgroundColor;
+    const caption=document.createElement('span');
+    caption.textContent='复制';
+    button.append(chip,caption);
     button.setAttribute('aria-label',label);
     button.title=label;
     button.onclick=()=>copy.click();
@@ -274,6 +278,16 @@ function syncSwatches() {
 }
 new MutationObserver(syncSwatches).observe(byId('palette-analysis'),{childList:true});
 syncSwatches();
+let reviewedReference;
+new MutationObserver(() => {
+  const active = refs.querySelector('[aria-pressed="true"]');
+  const key = active?.getAttribute('aria-label') || active?.closest('.reference')?.title;
+  if (!key) { reviewedReference = undefined; return; }
+  if (key === reviewedReference) return;
+  reviewedReference = key;
+  if (compact.matches) showSection('palette');
+  else selectSettings('colors');
+}).observe(refs,{childList:true});
 const colorStatus=byId('color-action-status');
 let hideColorStatus;
 new MutationObserver(()=>{
@@ -343,7 +357,7 @@ new MutationObserver(()=>{
 </div>
 <div class="group palette-group">
 <div class="group-heading"><h3 id="palette-heading" tabindex="-1">生成配色</h3><div class="toolbar"><button class="quiet" id="accent-manage" type="button" data-open="accent-dialog" hidden>点缀色</button><button id="palette-undo" class="quiet" type="button" disabled>撤回上一步</button></div></div>
-<fieldset class="palette-fields"><legend class="sr-only">生成配色</legend><label class="primary-color-row">主体色 <span class="color-field"><input id="primary" type="color" value="#252642"><input id="primary-hex" class="hex-field" type="text" maxlength="7" aria-label="主体色 HEX"><button id="copy-primary" class="secondary color-copy" type="button" aria-label="复制主体色">复制</button></span><small class="sr-only">用于大面积外形或主描边</small></label>
+<p class="palette-instruction">确认或调整颜色后，再生成图标。</p><fieldset class="palette-fields"><legend class="sr-only">生成配色</legend><label class="primary-color-row">主体色 <span class="color-field"><input id="primary" type="color" value="#252642"><input id="primary-hex" class="hex-field" type="text" maxlength="7" aria-label="主体色 HEX"><button id="copy-primary" class="secondary color-copy" type="button" aria-label="复制主体色">复制</button></span><small class="sr-only">用于大面积外形或主描边</small></label>
 <label class="line-control accent-toggle"><span>双色描边 <input id="use-accent" type="checkbox"></span></label>
 <label class="tone-control" hidden><span id="accent-label">浅层／辅助色</span><span class="color-field"><input id="accent" type="color" value="#bcb5ff"><input id="accent-hex" class="hex-field" type="text" maxlength="7" aria-label="辅助色 HEX"><button id="copy-accent" class="secondary color-copy" type="button" aria-label="复制辅助色">复制</button></span><small id="accent-help" class="sr-only">用于高光、次要面或辅助线</small></label><label class="accent-toggle"><span><input id="use-detail-color" type="checkbox"> 使用独立点缀色</span></label><label id="detail-color-row" hidden>点缀色 <span class="color-field"><input id="detail-color" type="color" value="#252642"><input id="accent-primary-hex" type="text" maxlength="7" aria-label="修改点缀色 HEX"><button id="copy-detail-color" class="secondary color-copy" type="button" aria-label="复制点缀色">复制</button></span><small class="sr-only">用于小部件或角标</small></label><div class="accent-spread"><label for="accent-new-hex">添加点缀色</label><div class="accent-item"><input id="accent-new-hex" type="text" maxlength="7" placeholder="#RRGGBB"><button id="accent-add" class="secondary" type="button">添加</button></div><small id="accent-feedback" role="status"></small></div></fieldset>
 </div>
