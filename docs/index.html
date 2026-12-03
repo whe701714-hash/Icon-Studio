@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
-<link rel="stylesheet" href="./studio.css?v=direct-canvas">
+<link rel="stylesheet" href="./studio.css?v=immersive-desk">
 <script type="module" src="./studio.js?v=skill-detail-contrast"></script>
 <script type="module">
 const byId = id => document.getElementById(id);
@@ -16,6 +16,8 @@ const sectionButtons = [...nav.querySelectorAll('[data-section]')];
 
 function showSection(section) {
   workspace.dataset.active = section;
+  if (compact.matches && section === 'palette') selectSettings('colors');
+  if (compact.matches && section === 'generation') selectSettings('brief');
   for (const button of sectionButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.section === section));
   }
@@ -193,62 +195,100 @@ addEventListener('resize', () => {
 });
 updateAnalysis();
 updatePreview();
+
+const settingsPanel = document.querySelector('.generation-panel');
+const settingsTabs = [...document.querySelectorAll('[data-setting]')];
+function selectSettings(view) {
+  if (view === 'shape') {
+    byId('shape-dialog').showModal();
+    return;
+  }
+  settingsPanel.dataset.settings = view;
+  for (const tab of settingsTabs) tab.setAttribute('aria-pressed', String(tab.dataset.setting === view));
+}
+for (const tab of settingsTabs) tab.onclick = () => selectSettings(tab.dataset.setting);
+selectSettings('brief');
+let zoom = 100;
+function setZoom(value) {
+  zoom = Math.max(50, Math.min(130, value));
+  hero.style.scale = zoom / 100;
+  byId('zoom-reset').textContent = zoom + '%';
+  byId('zoom-out').disabled = zoom === 50;
+  byId('zoom-in').disabled = zoom === 130;
+}
+byId('zoom-out').onclick = () => setZoom(zoom - 10);
+byId('zoom-in').onclick = () => setZoom(zoom + 10);
+byId('zoom-reset').onclick = () => setZoom(100);
+function syncArtName() {
+  const caption = byId('art-name');
+  caption.textContent = byId('name').value.trim();
+  caption.hidden = hero.hidden || !caption.textContent;
+}
+new MutationObserver(syncArtName).observe(hero, {attributes:true,attributeFilter:['hidden','src']});
+byId('name').addEventListener('input', syncArtName);
+const swatches = byId('style-swatches');
+function syncSwatches() {
+  const colors = [...byId('roles').querySelectorAll('i')].slice(0,4);
+  swatches.replaceChildren(...colors.map(color => {
+    const button=document.createElement('button');
+    button.type='button';
+    button.style.backgroundColor=color.style.backgroundColor;
+    button.setAttribute('aria-label','查看参考色 ' + color.style.backgroundColor);
+    button.onclick=()=>{ byId('reference-dialog').showModal(); document.querySelector('[data-analysis="swatches"]').click(); };
+    return button;
+  }));
+}
+new MutationObserver(syncSwatches).observe(byId('roles'),{childList:true});
+syncSwatches();
 </script>
 </head>
 <body>
-<header class="topbar">
-  <div class="identity"><a class="brand" href="./"><b aria-hidden="true">✳</b>Icon Studio</a></div>
-  <nav class="panel-switcher" id="studio-navigation" aria-label="工作台区域">
+<nav class="panel-switcher" id="studio-navigation" aria-label="工作台区域">
     <button type="button" data-section="reference" aria-label="参考风格" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="9.5" r="1.2"/><path d="m5 16 4.5-4 3.2 2.8 3.1-2.7 3.9 3.7"/></svg></button>
     <button type="button" data-section="canvas" aria-label="画布" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="4.5" width="15" height="15" rx="3"/><path d="M9 12h6m-3-3v6"/></svg></button>
     <button type="button" data-section="generation" aria-label="创作设置" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
     <button type="button" data-section="palette" aria-label="配色" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4a8 8 0 1 0 0 16c1.4 0 2-1 .9-2.2-.7-.8-.2-1.8 1-1.8h2.3c2.3 0 3.8-1.7 3.8-4A8 8 0 0 0 12 4Z"/><path d="M8 10h.01M12 8h.01M16 10h.01"/></svg></button>
   </nav>
-  <div class="top-actions"><span id="integration-state" role="status"><i aria-hidden="true"></i><span id="integration-label"></span></span><a class="repo-link" href="https://github.com/whe701714-hash/Icon-Studio">GitHub ↗</a></div>
-</header>
 <form id="request"></form>
 <main>
 <form id="style">
 <div class="workbench" data-active="canvas">
 <section class="panel reference-panel" aria-labelledby="reference-heading">
+<div class="brand"><b aria-hidden="true">✳</b>Icon Studio</div>
 <h2 id="reference-heading" tabindex="-1">参考与风格</h2>
 <div class="group">
   <div class="group-heading"><h3>参考图</h3><button id="samples" class="quiet" type="button">载入示例</button></div>
-  <label class="drop" id="drop"><span class="upload-mark" aria-hidden="true">＋</span><span><strong>选择或拖入参考图</strong><small>SVG、PNG、JPEG、WebP</small></span><input id="files" type="file" accept=".svg,.png,.jpg,.jpeg,.webp,image/svg+xml,image/png,image/jpeg,image/webp" multiple></label>
+  <label class="drop" id="drop"><span class="upload-mark" aria-hidden="true">＋</span><span><strong>上传原创图标</strong><small>SVG、PNG、JPEG、WebP</small></span><input id="files" type="file" accept=".svg,.png,.jpg,.jpeg,.webp,image/svg+xml,image/png,image/jpeg,image/webp" multiple></label>
   <span class="sr-only">SVG 限 1 MB，PNG、JPEG、WebP 限 5 MB。</span>
   <div id="refs" class="tiles" aria-label="已上传参考图"></div>
   <div class="reference-tools">
     <div class="pager" id="refs-pager" hidden><button id="refs-prev" type="button" aria-label="上一组参考图">‹</button><span id="refs-page"></span><button id="refs-next" type="button" aria-label="下一组参考图">›</button></div>
-    <span id="reference-summary" aria-hidden="true"></span><span id="reference-dots" aria-hidden="true"></span><button type="button" class="quiet" data-open="reference-dialog">分析详情</button>
+    <span id="reference-summary" aria-hidden="true"></span><span id="reference-dots" aria-hidden="true"></span><button type="button" class="analysis-action" data-open="reference-dialog">✧ 查看风格分析</button>
   </div>
 </div>
-<div class="group shape-group"><fieldset class="grid style-fields"><legend>形态与尺寸</legend>
-<label>轮廓类型<select id="mode"><option value="line">线性</option><option value="duotone">面性</option><option value="hybrid">线面结合</option></select></label>
-<label>画板大小（px）<input id="size" type="number" value="24" min="12" max="128" required></label>
-<label class="line-control">线宽<input id="weight" type="number" value="2" min=".5" max="12" step=".1" required></label>
-<label>边缘留白（px）<input id="padding" type="number" value="2" min="0" max="24" step=".1" required></label>
-<label class="line-control">端点<select id="cap"><option value="round">圆形</option><option value="butt">平直</option><option value="square">方形</option></select></label>
-<label class="line-control">转角<select id="join"><option value="round">圆角</option><option value="miter">尖角</option><option value="bevel">截角</option></select></label></fieldset></div>
+<div class="style-colors"><h3>主色与配色</h3><div id="style-swatches"></div></div>
+<button class="shape-entry" type="button" data-open="shape-dialog">形态与尺寸 <span aria-hidden="true">⌄</span></button>
 </section>
 <section class="panel canvas-panel" aria-labelledby="canvas-heading">
-<div class="canvas-toolbar"><h2 id="canvas-heading" tabindex="-1">创作画布</h2></div>
+<div class="sr-only"><h2 id="canvas-heading" tabindex="-1">创作画布</h2></div>
 <div id="canvas-stage" class="canvas-stage" data-state="empty">
   <button id="canvas-error" class="canvas-error" type="button" data-open="result-dialog" hidden>生成失败 · 查看详情</button>
-  <div class="hero-preview"><img id="hero-icon" alt="当前生成图标放大预览" hidden><div id="canvas-empty" class="canvas-empty"><span class="empty-mark" aria-hidden="true"></span><span id="canvas-message">等待生成</span></div></div>
+  <div class="hero-preview"><div class="artboard"><img id="hero-icon" alt="当前生成图标放大预览" hidden><div id="canvas-empty" class="canvas-empty"><span class="empty-mark" aria-hidden="true"></span><span id="canvas-message">上传参考图，填写需求后生成</span></div><strong id="art-name" hidden></strong></div></div>
   <div id="preview" class="preview" aria-label="尺寸对照"></div>
-  <div class="canvas-dock toolbar liquid" aria-label="画布工具"><button type="button" id="theme" aria-pressed="false">深色背景</button><button type="button" id="download" disabled>下载 SVG</button></div>
+  <div class="canvas-dock toolbar liquid" aria-label="画布工具"><button type="button" id="zoom-out" aria-label="缩小">−</button><button type="button" id="zoom-reset" aria-label="重置缩放">100%</button><button type="button" id="zoom-in" aria-label="放大">＋</button><button type="button" id="theme" aria-pressed="false">深色背景</button><button type="button" id="download" disabled>下载 SVG</button></div>
 </div>
 <div class="canvas-footer"><div id="candidates" class="tiles" aria-label="候选图标"></div><button type="button" class="quiet" data-open="result-dialog">结果详情</button></div>
 </section>
 <section class="panel generation-panel" aria-labelledby="generation-heading">
-<h2 id="generation-heading" tabindex="-1">新图标</h2>
+<h2 id="generation-heading" tabindex="-1"><span aria-hidden="true">✧</span> 新图标</h2>
+<div class="segments" role="group" aria-label="创作设置"><button type="button" data-setting="brief" aria-pressed="true">需求</button><button type="button" data-setting="shape" aria-pressed="false">形态</button><button type="button" data-setting="colors" aria-pressed="false">配色</button></div>
 <div class="group semantic-group">
-<h3>图标需求</h3>
+
 <label>图标名称<input id="name" form="request" required maxlength="80" placeholder="例如 归档"></label>
 <label>动作或用途 <textarea id="purpose" form="request" maxlength="240" placeholder="可选，例如保留已移出的文件"></textarea></label>
 </div>
 <div class="group palette-group">
-<div class="group-heading"><h3 id="palette-heading" tabindex="-1">生成配色</h3><div class="toolbar"><button class="quiet" id="accent-manage" type="button" data-open="accent-dialog" hidden>管理点缀色</button><button id="palette-undo" class="quiet" type="button" disabled>撤回上一步</button></div></div>
+<div class="group-heading"><h3 id="palette-heading" tabindex="-1">生成配色</h3><div class="toolbar"><button class="quiet" id="accent-manage" type="button" data-open="accent-dialog" hidden>点缀色</button><button id="palette-undo" class="quiet" type="button" disabled>撤回上一步</button></div></div>
 <fieldset class="palette-fields"><legend class="sr-only">生成配色</legend><label class="primary-color-row">主体色 <span class="color-field"><input id="primary" type="color" value="#252642"><input id="primary-hex" class="hex-field" type="text" maxlength="7" aria-label="主体色 HEX"><button id="copy-primary" class="secondary color-copy" type="button" aria-label="复制主体色">复制</button></span><small class="sr-only">用于大面积外形或主描边</small></label>
 <label class="line-control accent-toggle"><span>双色描边 <input id="use-accent" type="checkbox"></span></label>
 <label class="tone-control" hidden><span id="accent-label">浅层／辅助色</span><span class="color-field"><input id="accent" type="color" value="#bcb5ff"><input id="accent-hex" class="hex-field" type="text" maxlength="7" aria-label="辅助色 HEX"><button id="copy-accent" class="secondary color-copy" type="button" aria-label="复制辅助色">复制</button></span><small id="accent-help" class="sr-only">用于高光、次要面或辅助线</small></label><label class="accent-toggle"><span><input id="use-detail-color" type="checkbox"> 使用独立点缀色</span></label><label id="detail-color-row" hidden>点缀色 <span class="color-field"><input id="detail-color" type="color" value="#252642"><input id="accent-primary-hex" type="text" maxlength="7" aria-label="修改点缀色 HEX"><button id="copy-detail-color" class="secondary color-copy" type="button" aria-label="复制点缀色">复制</button></span><small class="sr-only">用于小部件或角标</small></label><div class="accent-spread"><label for="accent-new-hex">添加点缀色</label><div class="accent-item"><input id="accent-new-hex" type="text" maxlength="7" placeholder="#RRGGBB"><button id="accent-add" class="secondary" type="button">添加</button></div><small id="accent-feedback" role="status"></small></div></fieldset>
@@ -260,6 +300,13 @@ updatePreview();
 </section>
 </div>
 
+<dialog id="shape-dialog" aria-label="形态与尺寸"><div class="dialog-heading"><h2>形态与尺寸</h2><button type="button" data-close aria-label="关闭">×</button></div><div class="group shape-group"><fieldset class="grid style-fields"><legend class="sr-only">形态与尺寸</legend>
+<label>轮廓类型<select id="mode"><option value="line">线性</option><option value="duotone">面性</option><option value="hybrid">线面结合</option></select></label>
+<label>画板大小（px）<input id="size" type="number" value="24" min="12" max="128" required></label>
+<label class="line-control">线宽<input id="weight" type="number" value="2" min=".5" max="12" step=".1" required></label>
+<label>边缘留白（px）<input id="padding" type="number" value="2" min="0" max="24" step=".1" required></label>
+<label class="line-control">端点<select id="cap"><option value="round">圆形</option><option value="butt">平直</option><option value="square">方形</option></select></label>
+<label class="line-control">转角<select id="join"><option value="round">圆角</option><option value="miter">尖角</option><option value="bevel">截角</option></select></label></fieldset></div></dialog>
 <dialog id="reference-dialog" aria-labelledby="reference-dialog-heading">
 <div class="dialog-heading"><h2 id="reference-dialog-heading">参考图分析</h2><button type="button" data-close aria-label="关闭">×</button></div>
 <nav class="dialog-tabs" aria-label="分析视图"><button type="button" data-analysis="summary" aria-pressed="true">摘要</button><button type="button" data-analysis="swatches" aria-pressed="false">色值</button><button type="button" data-analysis="layers" aria-pressed="false">图层</button></nav>
@@ -278,6 +325,7 @@ updatePreview();
 </dialog>
 <dialog id="result-dialog" aria-labelledby="result-dialog-heading">
 <div class="dialog-heading"><h2 id="result-dialog-heading">生成结果</h2><button type="button" data-close aria-label="关闭">×</button></div>
+<div class="credits"><div class="top-actions"><span id="integration-state" role="status"><i aria-hidden="true"></i><span id="integration-label"></span></span><a class="repo-link" href="https://github.com/whe701714-hash/Icon-Studio">GitHub ↗</a></div><a href="https://github.com/kubai087/kubai-icons">Kubai Icons</a> · <a href="./KUBAI-LICENSE.txt">MIT 许可</a></div>
 <p id="public-generation-note" role="status">当前可使用参考图分析、图库构形匹配、配色调整和 SVG 下载。</p>
 <p id="result" class="sr-only" role="status">等待生成</p>
 <p id="accent-preview-status" class="sr-only" role="status"></p>
@@ -287,6 +335,6 @@ updatePreview();
 <p id="color-action-status" class="sr-only" role="status"></p>
 </form>
 </main>
-<footer>图标几何来自 <a href="https://github.com/kubai087/kubai-icons">Kubai Icons</a> · <a href="./KUBAI-LICENSE.txt">MIT 许可</a></footer>
+
 </body>
 </html>
