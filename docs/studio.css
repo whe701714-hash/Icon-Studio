@@ -419,3 +419,9 @@ main { padding:clamp(16px,2.6vw,42px); }
 
 .color-feedback { position:fixed; z-index:5; bottom:14px; left:50%; transform:translateX(-50%); padding:7px 13px; border-radius:999px; background:#372858; color:#fff; font-size:12px; opacity:0; pointer-events:none; }
 .color-feedback.show-feedback { opacity:1; }
+
+#style-swatches { flex-wrap:wrap; gap:5px; }
+#style-swatches button { display:grid; justify-items:center; gap:3px; width:auto; height:auto; min-width:36px; padding:4px; border:1px solid #eee7fa; font-size:11px; color:#6342a1; }
+#style-swatches i { width:23px; height:20px; border-radius:5px; border:1px solid #25264220; }
+.swatch-strip { align-items:center; }
+.palette-instruction { color:var(--muted); font-size:12px; margin:0 0 2px; }
