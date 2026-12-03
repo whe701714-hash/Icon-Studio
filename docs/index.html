@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
-<link rel="stylesheet" href="./studio.css?v=inline-controls">
-<script type="module" src="./studio.js?v=skill-detail-contrast"></script>
+<link rel="stylesheet" href="./studio.css?v=sampled-color-copy">
+<script type="module" src="./studio.js?v=sampled-color-copy"></script>
 <script type="module">
 const byId = id => document.getElementById(id);
 const workspace = document.querySelector('.workbench');
@@ -259,18 +259,28 @@ new MutationObserver(syncArtName).observe(hero, {attributes:true,attributeFilter
 byId('name').addEventListener('input', syncArtName);
 const swatches = byId('style-swatches');
 function syncSwatches() {
-  const colors = [...byId('roles').querySelectorAll('i')].slice(0,4);
-  swatches.replaceChildren(...colors.map(color => {
+  const samples = [...byId('palette-analysis').querySelectorAll('.swatch-actions')].slice(0,4);
+  swatches.replaceChildren(...samples.map(sample => {
+    const copy=sample.querySelector('.color-copy');
+    const label=copy.getAttribute('aria-label');
     const button=document.createElement('button');
     button.type='button';
-    button.style.backgroundColor=color.style.backgroundColor;
-    button.setAttribute('aria-label','查看参考色 ' + color.style.backgroundColor);
-    button.onclick=()=>{ openInline('reference-dialog'); document.querySelector('[data-analysis="swatches"]').click(); };
+    button.style.backgroundColor=sample.querySelector('i').style.backgroundColor;
+    button.setAttribute('aria-label',label);
+    button.title=label;
+    button.onclick=()=>copy.click();
     return button;
   }));
 }
-new MutationObserver(syncSwatches).observe(byId('roles'),{childList:true});
+new MutationObserver(syncSwatches).observe(byId('palette-analysis'),{childList:true});
 syncSwatches();
+const colorStatus=byId('color-action-status');
+let hideColorStatus;
+new MutationObserver(()=>{
+  colorStatus.classList.toggle('show-feedback',Boolean(colorStatus.textContent));
+  clearTimeout(hideColorStatus);
+  hideColorStatus=setTimeout(()=>colorStatus.classList.remove('show-feedback'),2600);
+}).observe(colorStatus,{childList:true});
 </script>
 </head>
 <body>
@@ -368,7 +378,7 @@ syncSwatches();
 
 
 
-<p id="color-action-status" class="sr-only" role="status"></p>
+<p id="color-action-status" class="color-feedback" role="status"></p>
 </form>
 </main>
 
