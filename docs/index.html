@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
-<link rel="stylesheet" href="./studio.css?v=immersive-desk">
+<link rel="stylesheet" href="./studio.css?v=immersive-finish">
 <script type="module" src="./studio.js?v=skill-detail-contrast"></script>
 <script type="module">
 const byId = id => document.getElementById(id);
@@ -94,9 +94,20 @@ function updateAnalysis(reset = false) {
   const analysisText = byId('analysis').textContent;
   const classification = analysisText.match(/识别为([^。]+)图标/);
   const count = analysisText.match(/识别到 (\d+) 个图标区域/);
-  byId('reference-summary').textContent = classification
-    ? classification[1] + (count ? ' · ' + count[1] + ' 枚' : '')
-    : analysisText.startsWith('正在分析') ? '正在分析…' : refs.childElementCount ? '已载入参考' : '';
+  const tags = [];
+  if (classification) tags.push(classification[1]);
+  if (analysisText.includes('外轮廓和内部功能线使用不同颜色')) tags.push('双色描边');
+  if (analysisText.includes('检测到同色明暗层次')) tags.push('明暗分层');
+  if (analysisText.includes('深色轮廓与独立填充块')) tags.push('独立填充');
+  if (analysisText.includes('共用点缀色')) tags.push('共用点缀');
+  if (count) tags.push(count[1] + ' 枚');
+  if (analysisText.startsWith('正在分析')) tags.push('正在分析…');
+  byId('style-features').hidden = !tags.length;
+  byId('reference-summary').replaceChildren(...tags.map(label => {
+    const chip = document.createElement('span');
+    chip.textContent = label;
+    return chip;
+  }));
   const colors = [...byId('roles').querySelectorAll('i')].slice(0, 4);
   byId('reference-dots').replaceChildren(...colors.map(swatch => {
     const dot = document.createElement('i');
@@ -200,6 +211,7 @@ const settingsPanel = document.querySelector('.generation-panel');
 const settingsTabs = [...document.querySelectorAll('[data-setting]')];
 function selectSettings(view) {
   if (view === 'shape') {
+    for (const tab of settingsTabs) tab.setAttribute('aria-pressed', String(tab.dataset.setting === view));
     byId('shape-dialog').showModal();
     return;
   }
@@ -208,6 +220,12 @@ function selectSettings(view) {
 }
 for (const tab of settingsTabs) tab.onclick = () => selectSettings(tab.dataset.setting);
 selectSettings('brief');
+byId('shape-dialog').addEventListener('close', () => selectSettings(settingsPanel.dataset.settings));
+byId('open-palette').onclick = () => {
+  if (compact.matches) showSection('palette');
+  else selectSettings('colors');
+  byId('primary-hex').focus({preventScroll:true});
+};
 let zoom = 100;
 function setZoom(value) {
   zoom = Math.max(50, Math.min(130, value));
@@ -263,10 +281,11 @@ syncSwatches();
   <div id="refs" class="tiles" aria-label="已上传参考图"></div>
   <div class="reference-tools">
     <div class="pager" id="refs-pager" hidden><button id="refs-prev" type="button" aria-label="上一组参考图">‹</button><span id="refs-page"></span><button id="refs-next" type="button" aria-label="下一组参考图">›</button></div>
-    <span id="reference-summary" aria-hidden="true"></span><span id="reference-dots" aria-hidden="true"></span><button type="button" class="analysis-action" data-open="reference-dialog">✧ 查看风格分析</button>
+    <button type="button" class="analysis-action" data-open="reference-dialog">✧ 查看风格分析</button>
   </div>
 </div>
-<div class="style-colors"><h3>主色与配色</h3><div id="style-swatches"></div></div>
+<div class="style-features" id="style-features" hidden><h3>风格特征</h3><div id="reference-summary"></div><span id="reference-dots" hidden></span></div>
+<div class="style-colors"><h3>主色与配色</h3><div class="swatch-strip"><div id="style-swatches"></div><button type="button" id="open-palette" aria-label="管理生成配色">＋</button></div></div>
 <button class="shape-entry" type="button" data-open="shape-dialog">形态与尺寸 <span aria-hidden="true">⌄</span></button>
 </section>
 <section class="panel canvas-panel" aria-labelledby="canvas-heading">
