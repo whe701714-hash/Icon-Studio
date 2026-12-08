@@ -8,9 +8,18 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('./docs/', import.meta.url));
 const skill = process.env.ICON_STUDIO_SKILL_DIR || join(homedir(), '.agents', 'skills', 'kubai-icons');
 const executable = process.env.ICON_STUDIO_CODEX || 'codex';
-const modelKey = process.env.OPENAI_API_KEY?.trim();
-const modelId = process.env.ICON_STUDIO_OPENAI_MODEL?.trim() || 'gpt-5.4-mini';
-const provider = 'OpenAI';
+const dashscopeKey = process.env.DASHSCOPE_API_KEY?.trim();
+const openaiKey = process.env.OPENAI_API_KEY?.trim();
+const modelKey = dashscopeKey || openaiKey;
+const useBailian = Boolean(dashscopeKey) || !openaiKey;
+const providerId = useBailian ? 'bailian' : 'openai';
+const provider = useBailian ? '阿里云百炼' : 'OpenAI';
+const modelId = useBailian
+  ? process.env.ICON_STUDIO_BAILIAN_MODEL?.trim() || 'qwen3-vl-plus'
+  : process.env.ICON_STUDIO_OPENAI_MODEL?.trim() || 'gpt-5.4-mini';
+const modelEndpoint = useBailian
+  ? 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions'
+  : 'https://api.openai.com/v1/chat/completions';
 const hosted = process.env.ICON_STUDIO_HOSTED === '1';
 const port = Number((hosted && process.env.PORT) || process.env.ICON_STUDIO_PORT || 4189);
 const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]);
@@ -80,16 +89,16 @@ class IncompleteModelOutput extends Error {}
 async function runModel(prompt, images, signal) {
   let response;
   try {
-    response = await fetch('https://api.openai.com/v1/chat/completions', {
+    response = await fetch(modelEndpoint, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + modelKey, 'Content-Type': 'application/json' },
       signal,
       body: JSON.stringify({
         model: modelId,
         stream: false,
-        store: false,
-        max_completion_tokens: 8192,
-        response_format: { type: 'json_schema', json_schema: { name: 'kubai_icons', strict: true, schema } },
+        ...(useBailian
+          ? { enable_thinking: false, max_tokens: 8192, response_format: { type: 'json_object' } }
+          : { store: false, max_completion_tokens: 8192, response_format: { type: 'json_schema', json_schema: { name: 'kubai_icons', strict: true, schema } } }),
         messages: [{ role: 'user', content: [
           { type: 'text', text: prompt + '\nReturn only a JSON object matching this schema:\n' + JSON.stringify(schema) },
           ...images.map(image => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + image } }))
@@ -311,13 +320,13 @@ createServer(async (req,res)=>{
     res.setHeader('Access-Control-Allow-Private-Network','true');
   }
   if(pathname==='/api/kubai' && req.method==='GET') {
-    respond(res,200,{available:!hosted||Boolean(modelKey),provider:modelKey||hosted?'openai':'local',...(modelKey||hosted?{model:modelId}:{})});
+    respond(res,200,{available:!hosted||Boolean(modelKey),provider:modelKey||hosted?providerId:'local',...(modelKey||hosted?{model:modelId}:{})});
     return;
   }
   if(pathname==='/api/kubai' && req.method==='OPTIONS') {res.writeHead(204).end();return;}
   if(pathname==='/api/kubai' && req.method==='POST') {
     if(!origin || !String(req.headers['content-type']).startsWith('application/json')) {respond(res,403,{error:'请从 Icon Studio 发起请求。'});return;}
-    if(hosted&&!modelKey){respond(res,503,{error:'Skill 服务正在切换至 OpenAI，请在 Render 配置 OPENAI_API_KEY 后重试。'});return;}
+    if(hosted&&!modelKey){respond(res,503,{error:'Skill 服务等待配置模型 API 密钥，请先使用图库生成。'});return;}
     if(busy){respond(res,429,{error:'已有任务在生成，稍后再试。'});return;}
     busy=true;
     try {
