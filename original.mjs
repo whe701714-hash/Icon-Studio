@@ -16,7 +16,7 @@ const clean=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':
 const imageMarkup=(ref,cls='')=>'<img class="'+cls+'" src="'+clean(ref.url)+'" alt="'+clean(ref.name)+'">';
 const btn=(name,label,value='',cls='secondary')=>'<button type="button" class="'+cls+'" data-original="'+name+'" data-value="'+clean(value)+'">'+label+'</button>';
 const fields={name:'风格名称',color:'色彩语言',shape:'造型语言',line:'线条语言',composition:'构图与比例',material:'材质与光影',distinct:'独特特征',prompt:'风格提示词',keep:'必须保留',flex:'允许变化',avoid:'禁止出现',conflicts:'参考差异'};
-const generationEnabled=false;
+const generationEnabled=()=>quota?.generationEnabled===true;
 let direct=true;
 let quota=null, pending=[], publicSitekey='', turnstileScript;
 const managedEndpoint=new URL('./ai-endpoint.json',import.meta.url);
@@ -37,7 +37,7 @@ function save(){
 }
 function report(text){message=text;if(root?.isConnected)root.querySelector('.orig-status').textContent=text;}
 async function ask(route,payload,signal){
- const deadline=AbortSignal.timeout(route==='analyze'?25000:45000);
+ const deadline=AbortSignal.timeout(route==='generate'?110000:45000);
  const requestSignal=signal?AbortSignal.any([signal,deadline]):deadline;
  return requestAI(route,payload,requestSignal).catch(error=>{
   if(signal?.aborted)throw new DOMException('已取消','AbortError');
@@ -71,6 +71,7 @@ async function requestAI(route,payload,signal){
   }
   if(payload.target){const url=(await resample(payload.target,480)).url;body.set('target',await (await fetch(url)).blob(),'target.png');}
   if(payload.profile)body.set('profile',JSON.stringify(payload.profile.confirmed||payload.profile));
+  if(route==='generate')body.set('transparent',String(payload.transparent));
   for(const field of ['semantic','edit'])if(payload[field])body.set(field,payload[field]);
  }
  const started=performance.now();
@@ -188,7 +189,7 @@ function draw(){
  if(!root?.isConnected)return;
  const switched=root.dataset.initial!=='yes';
  root.dataset.initial='yes';
- root.innerHTML='<div class="workbar"><div class="row">'+btn('left',left?'收起风格':'展开风格','','quiet')+'<div class="segmented">'+btn('mode','高级辅助','local',!direct?'on':'')+btn('mode','AI 图标创作','direct',direct?'on':'')+'</div></div><div class="row"><a class="secondary small" href="#presets">使用系统预设</a>'+btn('right',right?'收起属性':'展开属性','','quiet')+'</div></div><div class="workspace original-workspace '+(!left?'hide-left ':'')+(!right?'hide-right':'')+'"><aside class="left-panel"><h2>风格基因</h2><label class="drop orig-drop" tabindex="0">＋ 上传参考图标<small>拖拽或选择 1–6 张 PNG、JPG、WEBP、SVG</small><input data-original-file type="file" accept=".png,.jpg,.jpeg,.webp,.svg" multiple hidden></label>'+btn('analyze',direct?'AI 分析原创风格':'本地分析参考图','','primary')+profileView()+(direct?((access||publicSitekey)?'<small>'+(access?'私人测试':'公开免费')+' · '+(quota?'今日剩余 AI 次数 '+quota.remainingGenerations+' 次 · 本站预留估算 '+quota.estimatedReserved+' Neurons':'正在读取额度')+'</small>':'<p class="hint">'+(publicSitekey?'公开免费使用 · 首次提交需通过安全验证':'正在检查公开生成服务')+'</p>'):'')+'</aside><section class="canvas '+background+'"><div class="canvas-top"><div class="segmented">'+btn('view','图标画布','grid',view==='grid'?'on':'')+btn('view','成套对照','series',view==='series'?'on':'')+btn('view','应用场景预览','scene',view==='scene'?'on':'')+'</div><div class="row">'+(view==='scene'?'<select data-original-field="scene" aria-label="应用场景">'+Object.keys(scenes).map(key=>'<option '+(scene===key?'selected':'')+'>'+key+'</option>').join('')+'</select>':'')+'<select aria-label="画布背景" data-original-field="background">'+[['light','浅色'],['dark','深色'],['transparent','透明']].map(([key,label])=>'<option value="'+key+'" '+(key===background?'selected':'')+'>'+label+'</option>').join('')+'</select>'+(!direct?btn('import','导入生成结果','','primary small')+btn('rename','批量重命名','','quiet'):'')+btn('zip','批量导出')+'</div></div><div class="canvas-body"><h2>我的原创参考图标</h2>'+referenceView()+(!state.refs.length?'<p class="hint">添加原创图标，建议使用 3–6 张同系列作品。</p>':'')+'<h2 class="orig-result-title">'+(direct?'AI 生成图标':'创作资产')+'</h2>'+outputView()+'</div><div class="command orig-command"><div class="command-head"><strong>'+(direct?'AI 图标创作':'图标需求与提示词')+'</strong><span role="status" class="orig-status">'+clean(busy?.label||message||(state.locked?'已锁定风格 · 版本 '+state.locked.version:storageError?'本地存储不可用':'上传参考图后即可生成'))+'</span></div><textarea data-original-field="command" maxlength="1000" rows="2" placeholder="例如生成宠物喂养、睡眠监测、城市骑行图标">'+clean(command)+'</textarea><div class="orig-tags">'+semantics.map((item,index)=>'<label><input maxlength="80" aria-label="图标语义 '+(index+1)+'" data-original-field="semantic" data-key="'+index+'" value="'+clean(item)+'">'+btn('remove-tag','×',index,'quiet')+'</label>').join('')+'</div><div class="orig-generate">'+btn('parse','提取语义','','quiet')+btn('add-tag','添加语义','','quiet')+(direct?'<label>候选 <select data-original-field="variants">'+[1,2,3].map(n=>'<option '+(n===variants?'selected':'')+'>'+n+'</option>').join('')+'</select></label>':'')+'<label>PNG <select data-original-field="size">'+[64,128,256,512,1024].map(n=>'<option '+(n===size?'selected':'')+'>'+n+'</option>').join('')+'</select></label>'+(direct?'<label><input type="checkbox" data-original-field="transparent" '+(transparent?'checked':'')+'> 透明背景</label>':'')+btn(busy?'cancel':direct?'generate':'prompt',busy?'取消':direct?(generationEnabled?'生成图标':'AI 出图已停用'):'生成提示词','','primary small')+'</div></div></section><aside class="right-panel">'+inspection()+'</aside></div>';
+ root.innerHTML='<div class="workbar"><div class="row">'+btn('left',left?'收起风格':'展开风格','','quiet')+'<div class="segmented">'+btn('mode','高级辅助','local',!direct?'on':'')+btn('mode','AI 图标创作','direct',direct?'on':'')+'</div></div><div class="row"><a class="secondary small" href="#presets">使用系统预设</a>'+btn('right',right?'收起属性':'展开属性','','quiet')+'</div></div><div class="workspace original-workspace '+(!left?'hide-left ':'')+(!right?'hide-right':'')+'"><aside class="left-panel"><h2>风格基因</h2><label class="drop orig-drop" tabindex="0">＋ 上传参考图标<small>拖拽或选择 1–6 张 PNG、JPG、WEBP、SVG</small><input data-original-file type="file" accept=".png,.jpg,.jpeg,.webp,.svg" multiple hidden></label>'+btn('analyze',direct?'AI 分析原创风格':'本地分析参考图','','primary')+profileView()+(direct?((access||publicSitekey)?'<small>'+(access?'私人测试':'公开免费')+' · '+(quota?'今日剩余 AI 次数 '+quota.remainingGenerations+' 次 · 本站预留估算 '+quota.estimatedReserved+' Neurons':'正在读取额度')+'</small>':'<p class="hint">'+(publicSitekey?'公开免费使用 · 首次提交需通过安全验证':'正在检查公开生成服务')+'</p>'):'')+'</aside><section class="canvas '+background+'"><div class="canvas-top"><div class="segmented">'+btn('view','图标画布','grid',view==='grid'?'on':'')+btn('view','成套对照','series',view==='series'?'on':'')+btn('view','应用场景预览','scene',view==='scene'?'on':'')+'</div><div class="row">'+(view==='scene'?'<select data-original-field="scene" aria-label="应用场景">'+Object.keys(scenes).map(key=>'<option '+(scene===key?'selected':'')+'>'+key+'</option>').join('')+'</select>':'')+'<select aria-label="画布背景" data-original-field="background">'+[['light','浅色'],['dark','深色'],['transparent','透明']].map(([key,label])=>'<option value="'+key+'" '+(key===background?'selected':'')+'>'+label+'</option>').join('')+'</select>'+(!direct?btn('import','导入生成结果','','primary small')+btn('rename','批量重命名','','quiet'):'')+btn('zip','批量导出')+'</div></div><div class="canvas-body"><h2>我的原创参考图标</h2>'+referenceView()+(!state.refs.length?'<p class="hint">添加原创图标，建议使用 3–6 张同系列作品。</p>':'')+'<h2 class="orig-result-title">'+(direct?'AI 生成图标':'创作资产')+'</h2>'+outputView()+'</div><div class="command orig-command"><div class="command-head"><strong>'+(direct?'AI 图标创作':'图标需求与提示词')+'</strong><span role="status" class="orig-status">'+clean(busy?.label||message||(state.locked?'已锁定风格 · 版本 '+state.locked.version:storageError?'本地存储不可用':'上传参考图后即可生成'))+'</span></div><textarea data-original-field="command" maxlength="1000" rows="2" placeholder="例如生成宠物喂养、睡眠监测、城市骑行图标">'+clean(command)+'</textarea><div class="orig-tags">'+semantics.map((item,index)=>'<label><input maxlength="80" aria-label="图标语义 '+(index+1)+'" data-original-field="semantic" data-key="'+index+'" value="'+clean(item)+'">'+btn('remove-tag','×',index,'quiet')+'</label>').join('')+'</div><div class="orig-generate">'+btn('parse','提取语义','','quiet')+btn('add-tag','添加语义','','quiet')+(direct?'<label>候选 <select data-original-field="variants">'+[1,2,3].map(n=>'<option '+(n===variants?'selected':'')+'>'+n+'</option>').join('')+'</select></label>':'')+'<label>PNG <select data-original-field="size">'+[64,128,256,512,1024].map(n=>'<option '+(n===size?'selected':'')+'>'+n+'</option>').join('')+'</select></label>'+(direct?'<label><input type="checkbox" data-original-field="transparent" '+(transparent?'checked':'')+'> 透明背景</label>':'')+btn(busy?'cancel':direct?'generate':'prompt',busy?'取消':direct?(generationEnabled()?'生成图标':'AI 出图已停用'):'生成提示词','','primary small')+'</div></div></section><aside class="right-panel">'+inspection()+'</aside></div>';
  if(busy)root.querySelectorAll('[data-original]').forEach(button=>{if(!['cancel','left','right'].includes(button.dataset.original))button.disabled=true;});
  if(switched)root.querySelector('.original-workspace').animate([{opacity:.6},{opacity:1}],{duration:matchMedia('(prefers-reduced-motion: reduce)').matches?0:190});
 }
@@ -203,11 +204,11 @@ async function generate(item,signal){
  const {snapshot,semantic,previous,edit,transparent}=item;
  const input={...lockedSpec(snapshot),id:item.id};
  if(previous)input.target=(await resample(previous,768)).url;
- const result=await ask('generate',{...input,semantic,edit},signal);
+ const result=await ask('generate',{...input,semantic,edit,transparent},signal);
  if(!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(result.image))throw new Error('服务未返回有效图像');
  if(signal.aborted)throw new DOMException('已取消','AbortError');
  const asset={...result,original:result.image};
- if(!transparent)return asset;
+ if(!transparent||result.nativeTransparency)return asset;
  try{
   const prepared=await prepareImport({url:result.image},{mode:'single',remove:true,tolerance:26,feather:true});
   return {...asset,image:prepared.source.toDataURL('image/png')};
@@ -412,7 +413,7 @@ document.addEventListener('click',event=>{
  case 'parse':
   if(!command.trim())return report('请输入图标需求');
   semantics=simpleParse();message='已按标点拆分，请检查语义标签';break;
- case 'generate':{ if(!generationEnabled)return report('AI 出图已停用。你仍可上传参考图和分析风格。');
+ case 'generate':{ if(!generationEnabled())return report('AI 出图已停用。你仍可上传参考图和分析风格。');
   if(!effectiveRefs().length)return report('请先上传原创参考图');
   if(!state.locked)return report('先分析参考图，再确认并锁定风格。');
   const snapshot=state.locked;
@@ -424,10 +425,10 @@ document.addEventListener('click',event=>{
   task('准备生成 '+queue.length+' 个图标',signal=>batch(queue,signal));return;
  }
  case 'cancel':busy?.controller.abort();return;
- case 'retry':{ if(!generationEnabled)return report('AI 出图已停用。');const failure=state.failures.find(item=>item.id===value);if(failure)task('正在重试',signal=>batch([{...failure,id:crypto.randomUUID(),retryId:failure.id}],signal));return;}
+ case 'retry':{ if(!generationEnabled())return report('AI 出图已停用。');const failure=state.failures.find(item=>item.id===value);if(failure)task('正在重试',signal=>batch([{...failure,id:crypto.randomUUID(),retryId:failure.id}],signal));return;}
  case 'evaluate':if(icon?.snapshot?.references?.length)task('正在检查一致性',async signal=>{const target=(await resample(icon.url,768)).url;icon.review=await ask('evaluate',{...lockedSpec(icon.snapshot),target},signal);save();});return;
  case 'confirm':if(icon){icon.review={status:'用户已确认',notes:icon.review?.notes};save();}break;
- case 'edit':case 'regenerate':if(!generationEnabled)return report('AI 出图已停用。');if(icon?.snapshot?.references?.length){
+ case 'edit':case 'regenerate':if(!generationEnabled())return report('AI 出图已停用。');if(icon?.snapshot?.references?.length){
   const edit=root.querySelector('[data-original-field="edit"]').value.trim();
   if(action==='edit'&&!edit)return report('请输入局部修改要求');
   task('正在修改图标',signal=>batch([{id:crypto.randomUUID(),semantic:icon.semantic,snapshot:icon.snapshot,transparent:icon.transparent,target:icon.id,...(action==='edit'?{previous:icon.url,edit}:{})}],signal));
