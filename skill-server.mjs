@@ -8,20 +8,15 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('./docs/', import.meta.url));
 const skill = process.env.ICON_STUDIO_SKILL_DIR || join(homedir(), '.agents', 'skills', 'kubai-icons');
 const executable = process.env.ICON_STUDIO_CODEX || 'codex';
-const arkKey = process.env.ARK_API_KEY?.trim();
-const modelKey = arkKey || process.env.ZHIPU_API_KEY?.trim();
-const provider = arkKey ? '火山方舟' : '智谱';
-const modelEndpoint = arkKey ? 'https://ark.cn-beijing.volces.com/api/v3/chat/completions' : 'https://open.bigmodel.cn/api/paas/v4/chat/completions';
-const modelId = arkKey
-  ? process.env.ARK_VISION_MODEL?.trim() || 'doubao-seed-2-1-lite-260915'
-  : process.env.ICON_STUDIO_ZHIPU_MODEL?.trim() || 'glm-4.6v';
+const modelKey = process.env.OPENAI_API_KEY?.trim();
+const modelId = process.env.ICON_STUDIO_OPENAI_MODEL?.trim() || 'gpt-5.4-mini';
+const provider = 'OpenAI';
 const hosted = process.env.ICON_STUDIO_HOSTED === '1';
 const port = Number((hosted && process.env.PORT) || process.env.ICON_STUDIO_PORT || 4189);
 const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]);
 const dailyLimit = Number(process.env.ICON_STUDIO_DAILY_LIMIT || 30);
 if (hosted) {
   origins.add('https://whe701714-hash.github.io');
-  if (!modelKey) throw Error('请在服务端配置 ARK_API_KEY 或 ZHIPU_API_KEY。');
   if (!Number.isSafeInteger(dailyLimit) || dailyLimit < 1) throw Error('ICON_STUDIO_DAILY_LIMIT 必须是正整数。');
   if (process.env.RENDER_EXTERNAL_URL) origins.add(new URL(process.env.RENDER_EXTERNAL_URL).origin);
 } else if (!modelKey) origins.add('https://whe701714-hash.github.io');
@@ -85,18 +80,19 @@ class IncompleteModelOutput extends Error {}
 async function runModel(prompt, images, signal) {
   let response;
   try {
-    response = await fetch(modelEndpoint, {
+    response = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + modelKey, 'Content-Type': 'application/json' },
       signal,
       body: JSON.stringify({
         model: modelId,
         stream: false,
-        ...(arkKey ? { thinking: { type: 'disabled' } } : {}),
-        max_tokens: 8192,
+        store: false,
+        max_completion_tokens: 8192,
+        response_format: { type: 'json_schema', json_schema: { name: 'kubai_icons', strict: true, schema } },
         messages: [{ role: 'user', content: [
           { type: 'text', text: prompt + '\nReturn only a JSON object matching this schema:\n' + JSON.stringify(schema) },
-          ...images.map(image => ({ type: 'image_url', image_url: { url: arkKey ? 'data:image/png;base64,' + image : image } }))
+          ...images.map(image => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + image } }))
         ] }]
       })
     });
@@ -110,12 +106,6 @@ async function runModel(prompt, images, signal) {
       const code = /^\d{3,8}$/.test(rawCode) ? ' / 错误码 ' + rawCode : '';
       const reason = response.status === 401 ? provider + '未通过密钥验证，请在 Render 检查模型 API 密钥。' : provider + '拒绝访问，请检查模型调用权限。';
       throw Error(reason + '（HTTP ' + response.status + code + '）');
-    }
-    if (arkKey && response.status === 404) {
-      const failure = await response.json().catch(() => null);
-      const value = String(failure?.error?.code ?? '');
-      const code = /^[A-Za-z0-9_.-]{1,100}$/.test(value) ? ' / ' + value : '';
-      throw Error('火山方舟无法访问当前模型（HTTP 404' + code + '）。');
     }
     if (response.status === 429) throw Error(provider + '请求达到限额，请稍后重试。');
     throw Error(provider + '生成请求失败（HTTP ' + response.status + '）。');
@@ -321,12 +311,13 @@ createServer(async (req,res)=>{
     res.setHeader('Access-Control-Allow-Private-Network','true');
   }
   if(pathname==='/api/kubai' && req.method==='GET') {
-    respond(res,200,{available:true,provider:modelKey?(arkKey?'ark':'zhipu'):'local',...(modelKey?{model:modelId}:{})});
+    respond(res,200,{available:!hosted||Boolean(modelKey),provider:modelKey||hosted?'openai':'local',...(modelKey||hosted?{model:modelId}:{})});
     return;
   }
   if(pathname==='/api/kubai' && req.method==='OPTIONS') {res.writeHead(204).end();return;}
   if(pathname==='/api/kubai' && req.method==='POST') {
     if(!origin || !String(req.headers['content-type']).startsWith('application/json')) {respond(res,403,{error:'请从 Icon Studio 发起请求。'});return;}
+    if(hosted&&!modelKey){respond(res,503,{error:'Skill 服务正在切换至 OpenAI，请在 Render 配置 OPENAI_API_KEY 后重试。'});return;}
     if(busy){respond(res,429,{error:'已有任务在生成，稍后再试。'});return;}
     busy=true;
     try {
