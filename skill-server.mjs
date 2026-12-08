@@ -18,7 +18,7 @@ const modelId = useBailian
   ? process.env.ICON_STUDIO_BAILIAN_MODEL?.trim() || 'qwen3-vl-plus'
   : process.env.ICON_STUDIO_OPENAI_MODEL?.trim() || 'gpt-5.4-mini';
 const modelEndpoint = useBailian
-  ? 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions'
+  ? 'https://ws-hkvtne9o8olz7uw4.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions'
   : 'https://api.openai.com/v1/chat/completions';
 const hosted = process.env.ICON_STUDIO_HOSTED === '1';
 const port = Number((hosted && process.env.PORT) || process.env.ICON_STUDIO_PORT || 4189);
@@ -111,8 +111,8 @@ async function runModel(prompt, images, signal) {
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
       const failure = await response.json().catch(() => null);
-      const rawCode = String(failure?.error?.code ?? '');
-      const code = /^\d{3,8}$/.test(rawCode) ? ' / 错误码 ' + rawCode : '';
+      const rawCode = String(failure?.error?.code ?? failure?.code ?? '');
+      const code = /^[A-Za-z0-9_.-]{1,90}$/.test(rawCode) ? ' / 错误码 ' + rawCode : '';
       const reason = response.status === 401 ? provider + '未通过密钥验证，请在 Render 检查模型 API 密钥。' : provider + '拒绝访问，请检查模型调用权限。';
       throw Error(reason + '（HTTP ' + response.status + code + '）');
     }
