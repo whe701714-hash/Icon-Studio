@@ -1126,16 +1126,65 @@ function resolveSkillEndpoint() {
   return ['127.0.0.1','localhost','[::1]'].includes(location.hostname) ? '/api/kubai' : null;
 }
 
-async function referencePng(ref) {
+async function referencePng(ref,maxSide=768) {
   const img=image(ref.markup,1,ref.name);
   await img.decode();
   const canvas=document.createElement('canvas');
-  const scale=Math.min(1,768/Math.max(img.naturalWidth,img.naturalHeight));
+  const scale=Math.min(1,maxSide/Math.max(img.naturalWidth,img.naturalHeight));
   canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
   canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
   canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
   return canvas.toDataURL('image/png').split(',')[1];
 }
+
+
+async function generateWithArk() {
+  const name=el('name').value.trim();
+  const ref=activeReference;
+  const button=el('ark-generate');
+  const status=el('ark-status');
+  const access=el('ark-invite').value.trim() || sessionStorage.getItem('icon-studio-pilot');
+  if(!ref){status.textContent='请先上传并选中一张参考图。';return;}
+  if(!name){status.textContent='请输入要生成的图标名称。';el('name').focus();return;}
+  if(!access){status.textContent='请输入私人邀请码以启用出图。';el('ark-access').open=true;el('ark-invite').focus();return;}
+
+  button.disabled=true;
+  status.textContent='火山方舟正在按参考风格生成 PNG…';
+  try {
+    const config=await fetch('../ai-endpoint.json',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    if(!config.ok)throw new Error('无法读取 AI 服务配置。');
+    const {url}=await config.json();
+    if(typeof url!=='string'||!url.startsWith('https://'))throw new Error('AI 服务地址无效。');
+    const base64=await referencePng(ref,480);
+    const bytes=Uint8Array.from(atob(base64),character=>character.charCodeAt(0));
+    const form=new FormData();
+    form.set('id',crypto.randomUUID());
+    form.set('reference',new Blob([bytes],{type:'image/png'}),'reference.png');
+    form.set('semantic',name);
+    form.set('profile',JSON.stringify({purpose:el('purpose').value,mode:el('mode').value,style:settings()}));
+    form.set('transparent','true');
+    const response=await fetch(url+'/api/generate',{
+      method:'POST',headers:{Authorization:'Bearer '+access},body:form,signal:AbortSignal.timeout(105000)
+    });
+    const data=await response.json();
+    if(response.status===401)throw new Error('邀请码无效，请检查后重试。');
+    if(!response.ok)throw new Error(data.error||'火山方舟生成失败。');
+    if(!/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(data.image))throw new Error('服务未返回有效的 PNG。');
+    sessionStorage.setItem('icon-studio-pilot',access);
+    el('ark-preview').src=data.image;
+    const download=el('ark-download');
+    download.href=data.image;
+    download.download=name+'.png';
+    el('ark-output').hidden=false;
+    status.textContent='已生成「'+name+'」的透明 PNG。';
+  } catch(error) {
+    status.textContent=error.name==='TimeoutError'?'出图超时，请稍后重试。':error.message;
+  } finally {
+    button.disabled=false;
+  }
+}
+
+el('ark-generate')?.addEventListener('click',generateWithArk);
 
 async function generateWithSkill() {
   const endpoint=resolveSkillEndpoint();
