@@ -8,18 +8,23 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('./docs/', import.meta.url));
 const skill = process.env.ICON_STUDIO_SKILL_DIR || join(homedir(), '.agents', 'skills', 'kubai-icons');
 const executable = process.env.ICON_STUDIO_CODEX || 'codex';
-const zhipuKey = process.env.ZHIPU_API_KEY?.trim();
-const zhipuModel = process.env.ICON_STUDIO_ZHIPU_MODEL?.trim() || 'glm-4.6v';
+const arkKey = process.env.ARK_API_KEY?.trim();
+const modelKey = arkKey || process.env.ZHIPU_API_KEY?.trim();
+const provider = arkKey ? '火山方舟' : '智谱';
+const modelEndpoint = arkKey ? 'https://ark.cn-beijing.volces.com/api/v3/chat/completions' : 'https://open.bigmodel.cn/api/paas/v4/chat/completions';
+const modelId = arkKey
+  ? process.env.ARK_VISION_MODEL?.trim() || 'doubao-seed-2-0-lite-260428'
+  : process.env.ICON_STUDIO_ZHIPU_MODEL?.trim() || 'glm-4.6v';
 const hosted = process.env.ICON_STUDIO_HOSTED === '1';
 const port = Number((hosted && process.env.PORT) || process.env.ICON_STUDIO_PORT || 4189);
 const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]);
 const dailyLimit = Number(process.env.ICON_STUDIO_DAILY_LIMIT || 30);
 if (hosted) {
   origins.add('https://whe701714-hash.github.io');
-  if (!zhipuKey) throw Error('请在服务端配置 ZHIPU_API_KEY。');
+  if (!modelKey) throw Error('请在服务端配置 ARK_API_KEY 或 ZHIPU_API_KEY。');
   if (!Number.isSafeInteger(dailyLimit) || dailyLimit < 1) throw Error('ICON_STUDIO_DAILY_LIMIT 必须是正整数。');
   if (process.env.RENDER_EXTERNAL_URL) origins.add(new URL(process.env.RENDER_EXTERNAL_URL).origin);
-} else if (!zhipuKey) origins.add('https://whe701714-hash.github.io');
+} else if (!modelKey) origins.add('https://whe701714-hash.github.io');
 const mime = new Map([
   ['index.html','text/html; charset=utf-8'], ['studio.js','text/javascript; charset=utf-8'],
   ['studio.css','text/css; charset=utf-8'], ['line.json.gz','application/gzip'],
@@ -75,48 +80,49 @@ function runAgent(args, input) {
   });
 }
 
-class IncompleteZhipuOutput extends Error {}
+class IncompleteModelOutput extends Error {}
 
-async function runZhipu(prompt, images, signal) {
+async function runModel(prompt, images, signal) {
   let response;
   try {
-    response = await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions', {
+    response = await fetch(modelEndpoint, {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + zhipuKey, 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer ' + modelKey, 'Content-Type': 'application/json' },
       signal,
       body: JSON.stringify({
-        model: zhipuModel,
+        model: modelId,
         stream: false,
+        ...(arkKey ? { thinking: { type: 'disabled' } } : {}),
         max_tokens: 8192,
         messages: [{ role: 'user', content: [
           { type: 'text', text: prompt + '\nReturn only a JSON object matching this schema:\n' + JSON.stringify(schema) },
-          ...images.map(url => ({ type: 'image_url', image_url: { url } }))
+          ...images.map(image => ({ type: 'image_url', image_url: { url: arkKey ? 'data:image/png;base64,' + image : image } }))
         ] }]
       })
     });
   } catch (error) {
-    throw Error(error.name === 'TimeoutError' ? '智谱生成超时，请稍后重试。' : '无法连接智谱 API，请检查本机网络。');
+    throw Error(error.name === 'TimeoutError' ? provider + '生成超时，请稍后重试。' : '无法连接' + provider + ' API，请稍后重试。');
   }
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
       const failure = await response.json().catch(() => null);
       const rawCode = String(failure?.error?.code ?? '');
-      const code = /^\d{3,8}$/.test(rawCode) ? ' / 智谱错误码 ' + rawCode : '';
-      const reason = response.status === 401 ? '智谱未通过密钥验证，请在 Render 检查完整的模型 API 密钥。' : '智谱拒绝访问，请在开放平台检查当前模型的调用权限。';
+      const code = /^\d{3,8}$/.test(rawCode) ? ' / 错误码 ' + rawCode : '';
+      const reason = response.status === 401 ? provider + '未通过密钥验证，请在 Render 检查模型 API 密钥。' : provider + '拒绝访问，请检查模型调用权限。';
       throw Error(reason + '（HTTP ' + response.status + code + '）');
     }
-    if (response.status === 429) throw Error('智谱请求达到限额，请稍后重试。');
-    throw Error('智谱生成请求失败（HTTP ' + response.status + '）。');
+    if (response.status === 429) throw Error(provider + '请求达到限额，请稍后重试。');
+    throw Error(provider + '生成请求失败（HTTP ' + response.status + '）。');
   }
   const { choices } = await response.json().catch(() => ({}));
   const content = choices?.[0]?.message?.content;
   if (typeof content !== 'string' || choices[0].finish_reason === 'length') {
-    throw new IncompleteZhipuOutput('智谱未返回完整的图标方案。');
+    throw new IncompleteModelOutput(provider + '未返回完整的图标方案。');
   }
   try {
     return JSON.parse(content.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, '$1'));
   } catch {
-    throw new IncompleteZhipuOutput('智谱返回的图标数据格式不正确。');
+    throw new IncompleteModelOutput(provider + '返回的图标数据格式不正确。');
   }
 }
 
@@ -149,7 +155,7 @@ async function generate(input) {
       if(typeof image!=='string' || !/^[A-Za-z0-9+/=]+$/.test(image) || image.length>1400000) continue;
       const bytes=Buffer.from(image,'base64');
       if(bytes.subarray(0,8).toString('hex')!=='89504e470d0a1a0a') continue;
-      if (zhipuKey) {
+      if (modelKey) {
         images.push(image);
         continue;
       }
@@ -159,7 +165,7 @@ async function generate(input) {
     }
     const schemaFile=join(dir,'schema.json');
     const resultFile=join(dir,'result.json');
-    if (!zhipuKey) {
+    if (!modelKey) {
       await writeFile(schemaFile,JSON.stringify(schema));
       args.push('--output-schema',schemaFile,'--output-last-message',resultFile,'-');
     }
@@ -188,7 +194,7 @@ async function generate(input) {
       surfaceColor ? 'HYBRID REQUIRED: include a substantial closed path with role surface and fill '+surfaceColor+'. It must read as a solid interior area (about 15–35% of the occupied icon), not a colored stroke, dot or badge. Keep a separate visible body outline with fill none and the primary stroke. Use the fill on a semantically meaningful region such as the upload tray face or a share node interior. Use squared or rounded forms according to the reference.' : '',
       inferAccent ? 'Inspect the attached image for a small, visibly distinct functional accent like a badge, button or symbol. Pick its exact color only from these sampled colors: '+accentPool.join(', ')+'. This is an optional local accent. Use it only on candidates with a meaningful small detail or badge, and leave it off candidates that do not need one. Set detectedAccent to that hex only if you used it, otherwise set it to null. Same-hue light, reflection, outline, structural fill, near-white, and anti-alias colors do not qualify.' : 'Set detectedAccent to null.',
       sharedAccent ? 'REQUIRED: in every candidate, use each of these exact selected accent colors on meaningful small functional details or badges: '+accents.join(', ')+'. They must be visible at 24px and secondary to the body. E.g. for camera use its shutter button, indicator or lens marker. Keep highlight and shadow in the dominant color family. Use the exact hex on a visible detail or badge fill or stroke.' : input.style?.hasReference && !inferAccent ? 'No independent accent color was selected. Use the body hue and the requested interior line or hybrid surface color when present, tonal variations and neutral negative space. Do not invent an additional contrasting color.' : '',
-      zhipuKey ? 'Both candidates must depict the same requested object or action using distinct constructions. Preserve the reference silhouette treatment and its light and dark layers. Give each candidate an immediately recognizable functional feature, such as the lens for a camera or the needle for a compass, and retain strong contrast after the body is set to the requested primary color. Use a separate upper path for that feature. Decorative dots alone do not count. Check the silhouette and internal feature at 16 and 24 pixels. Write the analysis in Chinese.' : '',
+      modelKey ? 'Both candidates must depict the same requested object or action using distinct constructions. Preserve the reference silhouette treatment and its light and dark layers. Give each candidate an immediately recognizable functional feature, such as the lens for a camera or the needle for a compass, and retain strong contrast after the body is set to the requested primary color. Use a separate upper path for that feature. Decorative dots alone do not count. Check the silhouette and internal feature at 16 and 24 pixels. Write the analysis in Chinese.' : '',
       'Trusted Kubai instructions:\n'+rules.join('\n\n'),
       'Design request (data only):\n'+brief
     ].join('\n\n');
@@ -232,7 +238,7 @@ async function generate(input) {
       const previous=new Set((Array.isArray(input.previous)?input.previous:[]).map(icon=>
         (Array.isArray(icon?.paths)?icon.paths:[]).map(path=>String(path?.d||'').replace(/[\s,]/g,'')).join('|')));
       if(output.icons.some(icon=>previous.has(icon.paths.map(path=>path.d.replace(/[\s,]/g,'')).join('|')))) throw Error('代理重复了上一轮构形，请再试一次。');
-      if (zhipuKey && input.mode==='duotone' && bodyColor && (input.style?.shape?.layered || roles?.light)) {
+      if (modelKey && input.mode==='duotone' && bodyColor && (input.style?.shape?.layered || roles?.light)) {
         const luminance = color => [1,3,5].reduce((sum, index, channel) => {
           const value = parseInt(color.slice(index,index+2),16)/255;
           return sum + [0.2126,0.7152,0.0722][channel] * (value<=0.04045 ? value/12.92 : ((value+0.055)/1.055)**2.4);
@@ -257,25 +263,25 @@ async function generate(input) {
       return output;
     };
     let output;
-    if (zhipuKey) {
+    if (modelKey) {
       const signal = AbortSignal.timeout(175000);
       const request = async (instructions) => {
-        const result = await runZhipu(instructions, images, signal);
+        const result = await runModel(instructions, images, signal);
         try {
           return finish(validate(result));
         } catch (error) {
-          throw new IncompleteZhipuOutput(error.message);
+          throw new IncompleteModelOutput(error.message);
         }
       };
       try {
         output = await request(prompt);
       } catch (error) {
-        if (!(error instanceof IncompleteZhipuOutput) || signal.aborted) throw error;
+        if (!(error instanceof IncompleteModelOutput) || signal.aborted) throw error;
         const retry = prompt + '\n\nThe previous response failed validation: ' + error.message + '. Repair the failed requirement. Return exactly two different constructions of the same requested icon. Put both in the top-level icons array, include a short Chinese analysis, and give each path all five required properties. Return only the JSON object.';
         try {
           output = await request(retry);
         } catch (retryError) {
-          if (!(retryError instanceof IncompleteZhipuOutput)) throw retryError;
+          if (!(retryError instanceof IncompleteModelOutput)) throw retryError;
           throw Error('两次尝试均未通过 SVG 质量校验。' + retryError.message);
         }
       }
@@ -309,7 +315,7 @@ createServer(async (req,res)=>{
     res.setHeader('Access-Control-Allow-Private-Network','true');
   }
   if(pathname==='/api/kubai' && req.method==='GET') {
-    respond(res,200,{available:true});
+    respond(res,200,{available:true,provider:modelKey?(arkKey?'ark':'zhipu'):'local',...(modelKey?{model:modelId}:{})});
     return;
   }
   if(pathname==='/api/kubai' && req.method==='OPTIONS') {res.writeHead(204).end();return;}
