@@ -6,7 +6,7 @@
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
 <link rel="stylesheet" href="./studio.css?v=color-review-flow">
-<script type="module" src="./studio.js?v=sampled-color-copy"></script>
+<script type="module" src="./studio.js?v=seedream-docs1"></script>
 <script type="module">
 const byId = id => document.getElementById(id);
 const workspace = document.querySelector('.workbench');
@@ -310,7 +310,6 @@ new MutationObserver(()=>{
 <div class="workbench" data-active="canvas">
 <section class="panel reference-panel" aria-labelledby="reference-heading">
 <div class="brand"><b aria-hidden="true">✳</b>Icon Studio</div>
-<a href="../ai-studio.html#studio">AI 图标创作</a>
 <h2 id="reference-heading" tabindex="-1">参考与风格</h2>
 <div class="group">
   <div class="group-heading"><h3>参考图</h3><button id="samples" class="quiet" type="button">载入示例</button></div>
@@ -384,6 +383,16 @@ new MutationObserver(()=>{
 <div class="generate-toolbar toolbar">
 <button class="primary" type="button" id="skill-generate" hidden>用 Kubai Skill 生成</button>
 <button class="secondary" id="generate" form="request" type="submit">从图库生成</button>
+<button class="primary" type="button" id="ark-generate">用火山方舟生成 PNG</button>
+</div>
+<details id="ark-access">
+  <summary>火山方舟私人邀请码</summary>
+  <label>邀请码 <input type="password" id="ark-invite" autocomplete="off"></label>
+</details>
+<p id="ark-status" role="status" aria-live="polite"></p>
+<div id="ark-output" hidden>
+  <img id="ark-preview" alt="火山方舟生成的图标" width="128" height="128">
+  <a id="ark-download" download>下载透明 PNG</a>
 </div>
 </section>
 </div>
