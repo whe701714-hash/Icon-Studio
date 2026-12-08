@@ -13,7 +13,7 @@ const modelKey = arkKey || process.env.ZHIPU_API_KEY?.trim();
 const provider = arkKey ? '火山方舟' : '智谱';
 const modelEndpoint = arkKey ? 'https://ark.cn-beijing.volces.com/api/v3/chat/completions' : 'https://open.bigmodel.cn/api/paas/v4/chat/completions';
 const modelId = arkKey
-  ? process.env.ARK_VISION_MODEL?.trim() || 'doubao-seed-2-0-lite-260428'
+  ? process.env.ARK_VISION_MODEL?.trim() || 'doubao-seed-2-1-lite-260915'
   : process.env.ICON_STUDIO_ZHIPU_MODEL?.trim() || 'glm-4.6v';
 const hosted = process.env.ICON_STUDIO_HOSTED === '1';
 const port = Number((hosted && process.env.PORT) || process.env.ICON_STUDIO_PORT || 4189);
