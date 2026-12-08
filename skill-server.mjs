@@ -111,6 +111,12 @@ async function runModel(prompt, images, signal) {
       const reason = response.status === 401 ? provider + '未通过密钥验证，请在 Render 检查模型 API 密钥。' : provider + '拒绝访问，请检查模型调用权限。';
       throw Error(reason + '（HTTP ' + response.status + code + '）');
     }
+    if (arkKey && response.status === 404) {
+      const failure = await response.json().catch(() => null);
+      const value = String(failure?.error?.code ?? '');
+      const code = /^[A-Za-z0-9_.-]{1,100}$/.test(value) ? ' / ' + value : '';
+      throw Error('火山方舟无法访问当前模型（HTTP 404' + code + '）。');
+    }
     if (response.status === 429) throw Error(provider + '请求达到限额，请稍后重试。');
     throw Error(provider + '生成请求失败（HTTP ' + response.status + '）。');
   }
