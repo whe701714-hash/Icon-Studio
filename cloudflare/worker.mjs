@@ -1,4 +1,14 @@
-const FLUX='@cf/black-forest-labs/flux-2-klein-4b';
+const IMAGE_MODEL='doubao-seedream-5-5-261028';
+const VISION_MODEL='doubao-seed-2-0-lite-260428';
+const pngData=async file=>'data:image/png;base64,'+new Uint8Array(await file.arrayBuffer()).toBase64();
+async function ark(env,path,body,timeout){
+ const response=await fetch('https://ark.cn-beijing.volces.com/api/v3'+path,{
+  method:'POST',headers:{Authorization:'Bearer '+env.ARK_API_KEY,'Content-Type':'application/json'},
+  body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)
+ });
+ if(!response.ok)throw new Error('Ark HTTP '+response.status);
+ return response.json();
+}
 const STYLE_SKILL_VERSION='extend-icon-series/2847393';
 const VISION='@cf/google/gemma-4-26b-a4b-it';
 const ZHIPU_VISION='glm-4.6v-flash';
@@ -19,7 +29,7 @@ export default {
   const origin=request.headers.get('Origin');
   const path=new URL(request.url).pathname;
   if(origin&&origin!==env.PUBLIC_ORIGIN&&origin!=='http://127.0.0.1:4173')return error('来源未授权',403);
-  if(path==='/health')return json({ready:Boolean(env.PILOT_INVITE)});
+  if(path==='/health')return json({ready:Boolean(env.PILOT_INVITE),arkConfigured:Boolean(env.ARK_API_KEY)});
   const headers={'Access-Control-Allow-Origin':origin||env.PUBLIC_ORIGIN,'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type, X-Turnstile-Token','Vary':'Origin'};
   if(request.method==='OPTIONS')return new Response(null,{status:204,headers});
   let response;
@@ -59,7 +69,7 @@ export class Ledger {
  summary(subject){
   const row=this.sql.exec("SELECT COALESCE(SUM(reserve),0) AS reserved, COALESCE(SUM(kind='generate'),0) AS generated FROM calls WHERE day=?",day()).one();
   const usage=this.sql.exec("SELECT COUNT(*) AS count FROM calls WHERE day=? AND subject=? AND (kind='generate' OR subject<>'pilot')",day(),subject).one().count;
-  return {ready:true,estimatedReserved:row.reserved,estimatedLimit:DAY_LIMIT,remainingGenerations:Math.max(0,Math.min((subject==='pilot'?PERSON_LIMIT:PUBLIC_LIMIT)-usage,Math.floor((DAY_LIMIT-row.reserved)/220))),actualAccountNeurons:null,resetAt:new Date(Date.parse(day())+86400000).toISOString()};
+  return {ready:true,generationEnabled:subject==='pilot'&&Boolean(this.env.ARK_API_KEY),estimatedReserved:row.reserved,estimatedLimit:DAY_LIMIT,remainingGenerations:Math.max(0,Math.min((subject==='pilot'?PERSON_LIMIT:PUBLIC_LIMIT)-usage,Math.floor((DAY_LIMIT-row.reserved)/220))),actualAccountNeurons:null,resetAt:new Date(Date.parse(day())+86400000).toISOString()};
  }
  async fetch(request){
   const path=new URL(request.url).pathname;
@@ -69,7 +79,7 @@ export class Ledger {
   const kind=path.split('/').at(-1);
   if(request.method!=='POST'||!['generate','analyze','evaluate'].includes(kind))return error('接口不存在',404);
   const length=Number(request.headers.get('Content-Length'));
-  if(kind==='generate')return error('AI 出图已停用',503);
+  if(kind==='generate'&&(subject!=='pilot'||!this.env.ARK_API_KEY))return error('AI 出图仅向已配置的私人测试开放',503);
   if(length>4600000)return error('上传体积过大',413);
   let form;
   try{form=await request.formData();}catch{return error('无法读取图片表单',400);}
@@ -97,7 +107,7 @@ export class Ledger {
   this.sql.exec("INSERT INTO calls(id,day,kind,reserve,status,started,subject) VALUES(?,?,?,?, 'running', ?, ?)",id,day(),kind,reserve,now,subject);
   this.sql.exec('UPDATE calls SET result=NULL WHERE started<? AND result IS NOT NULL',now-86400000);
   try{
-   const data=kind==='generate'?await this.generate(refs,target,semantic,spec,edit):await this.understand(kind,images,spec);
+   const data=kind==='generate'?await this.generate(refs,target,semantic,spec,edit,form.get('transparent')!=='false'):await this.understand(kind,images,spec);
    const elapsedMs=Date.now()-now;
    const payload={...data,elapsedMs};
    const serialized=JSON.stringify(payload);
@@ -111,23 +121,26 @@ export class Ledger {
    return error(limited?'平台额度不足或暂时限流，已停止本次请求':timedOut?'模型请求超时，请稍后重试':'模型执行失败，可单独重试',limited?429:timedOut?504:502);
   }
  }
- async generate(refs,target,semantic,spec,edit){
-  const input=new FormData();
+ async generate(refs,target,semantic,spec,edit,transparent){
   const images=target?[target,...refs]:refs;
-  images.forEach((image,index)=>input.set('input_image_'+index,image,'reference-'+index+'.png'));
-  const instruction=target?'Image 0 is the icon to edit. The other images are style references. Requested change: '+edit:'The input images are style references only. Create a new icon and do not copy their subjects.';
-  input.set('prompt','Create a single centered UI pictogram for “'+semantic+'”. '+instruction+' Preserve the reference set’s contour grammar, relative stroke width, line caps and joins, intentional breaks, fill placement, color hierarchy, visual weight, corner radii, and negative space. Treat this icon as part of the same production set. For dimensional references, match the camera angle, lighting direction, material finish, and shadow softness across subjects. For flat references, keep the lighting and depth flat. Follow reference imagery when a written trait is uncertain. Draw only the new subject on plain white, with matching optical margins. No text, labels, frame, or new effects absent from the references. Use the visual metaphor that makes the requested action or state recognizable. Preserve the optical footprint across compact and elongated subjects. Preserve negative gaps and simplify minor intersections when needed for legibility at UI sizes. Honor the fixed traits, allowed variations and exclusions in the confirmed brief. Keep the reference style when choosing where to place accent colors, texture, and lighting. Confirmed style brief: '+spec);
-  input.set('width','512');input.set('height','512');
-  const body=new Response(input);
-  const result=await this.env.AI.run(FLUX,{multipart:{body:body.body,contentType:body.headers.get('Content-Type')}});
-  if(typeof result?.image!=='string'||!result.image.length)throw new Error('Missing image');
-  const prefix=result.image.startsWith('/9j/')?'jpeg':result.image.startsWith('iVBOR')?'png':result.image.startsWith('UklGR')?'webp':null;
-  if(!prefix)throw new Error('Unexpected image format');
-  return {image:'data:image/'+prefix+';base64,'+result.image,model:FLUX,skillVersion:STYLE_SKILL_VERSION,audit:{model:FLUX,skillVersion:STYLE_SKILL_VERSION,width:512,height:512,prompt:input.get('prompt'),images:images.map((file,i)=>({field:'input_image_'+i,bytes:file.size,type:file.type}))}};
+  const instruction=target?'Edit the first image. The other images are style references. Requested change: '+edit:'Create a new icon using the input images as style references.';
+  const prompt='Create one centered UI icon for “'+semantic+'”. '+instruction+' Match contour, line width, joins, corner radii, visual weight, color hierarchy, negative space, and material. Preserve legibility at small sizes. No text or frame. Confirmed style brief: '+spec;
+  const model=this.env.ARK_IMAGE_MODEL||IMAGE_MODEL;
+  const result=await ark(this.env,'/images/generations',{
+   model,prompt,image:await Promise.all(images.map(pngData)),size:'2048x2048',
+   output_format:'png',background:transparent?'transparent':'opaque',response_format:'b64_json',watermark:false
+  },90000);
+  const content=result.data?.[0]?.b64_json;
+  if(typeof content!=='string'||!content.startsWith('iVBORw0KGgo'))throw new Error('Ark did not return PNG data');
+  return {image:'data:image/png;base64,'+content,nativeTransparency:transparent,model,skillVersion:STYLE_SKILL_VERSION,audit:{
+   model,skillVersion:STYLE_SKILL_VERSION,width:2048,height:2048,prompt,
+   images:images.map((file,i)=>({field:'image['+i+']',bytes:file.size,type:file.type}))
+  }};
  }
  async understand(kind,images,spec){
   const prompt=kind==='analyze'?'分析这些用户原创图标的实际共同风格。只用中文 JSON 对象，字段 name,color,shape,line,composition,material,distinct,prompt,keep,flex,avoid,conflicts 均为字符串，palette 是 HEX 色号数组。color 写描边色、填充比例、主色与点缀色；line 写相对线宽、端点、转角、开闭轮廓和断线；shape 写圆角、造型语言及复杂度；composition 写视觉重量、留白与负空间；material 写阴影与材质。keep 写至少两张图共享的必保留规则；单张时标为初步判断。flex 写随主体可变的特征，例如强调色位置；avoid 写会造成串风格的特征；conflicts 说明有无规律冲突，有冲突时指出参考图的序号和差异，并请用户选同一系列。材质型另写视角、光源方向、表面和阴影；手绘型补充笔触波动与纹理密度；实心型补充剪影和镂空。忽略文字、截图背景和白色画布。截图只能推断相对比例，看不出的地方注明不确定。':'第一张是待评估生成结果，其余为参考。逐项比较描边、色彩、圆角、造型、填充方式、视觉尺寸与断线，再比较光照、材质、视角或笔触这些与该系列相关的维度。指出最影响成套感的一项。输出中文 JSON，status 为建议复核或存在偏差，notes 为可观察的不同与具体重生成修正，不要给数值评分。已确认风格：'+spec;
-  const useZhipu=kind==='analyze'&&Boolean(this.env.ZHIPU_API_KEY);
+  const arkModel=this.env.ARK_API_KEY&&(this.env.ARK_VISION_MODEL||VISION_MODEL);
+  const useZhipu=!arkModel&&kind==='analyze'&&Boolean(this.env.ZHIPU_API_KEY);
   const content=[{type:'text',text:prompt}];
   for(const image of images){
    const bytes=new Uint8Array(await image.arrayBuffer());
@@ -135,7 +148,9 @@ export class Ledger {
   }
   const parameters={messages:[{role:'user',content}],max_tokens:1100,temperature:.2};
   let model;
-  if(useZhipu){
+  if(arkModel){
+   model=await ark(this.env,'/chat/completions',{...parameters,model:arkModel,thinking:{type:'disabled'}},35000);
+  }else if(useZhipu){
    const response=await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions',{
     method:'POST',
     headers:{Authorization:'Bearer '+this.env.ZHIPU_API_KEY,'Content-Type':'application/json'},
@@ -152,6 +167,6 @@ export class Ledger {
   const start=text.indexOf('{'),end=text.lastIndexOf('}');
   const parsed=JSON.parse(text.slice(start,end+1));
   if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Invalid analysis');
-  return kind==='analyze'?{inference:parsed,skillVersion:STYLE_SKILL_VERSION,model:useZhipu?ZHIPU_VISION:VISION}:{status:parsed.status==='存在偏差'?'存在偏差':'建议复核',notes:String(parsed.notes||'请人工复核').slice(0,800)};
+  return kind==='analyze'?{inference:parsed,skillVersion:STYLE_SKILL_VERSION,model:arkModel||(useZhipu?ZHIPU_VISION:VISION)}:{status:parsed.status==='存在偏差'?'存在偏差':'建议复核',notes:String(parsed.notes||'请人工复核').slice(0,800)};
  }
 }
