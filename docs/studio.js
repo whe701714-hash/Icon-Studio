@@ -1207,12 +1207,25 @@ function showChoices() {
 }
 
 const skillEndpoint=resolveSkillEndpoint();
-el('skill-generate').hidden=!skillEndpoint;
-el('skill-generate').onclick=generateWithSkill;
-el('public-generation-note').hidden=Boolean(skillEndpoint);
+const skillButton=el('skill-generate');
+const galleryButton=el('generate');
+const generationNote=el('public-generation-note');
+skillButton.hidden=true;
+skillButton.onclick=generateWithSkill;
+galleryButton.className='primary';
+generationNote.hidden=false;
+
 if(skillEndpoint){
-  el('skill-generate').className='primary';
-  el('generate').className='secondary';
+  fetch(skillEndpoint,{cache:'no-store',signal:AbortSignal.timeout(8000)})
+    .then(response=>response.ok?response.json():null)
+    .then(status=>{
+      if(status?.available!==true)return;
+      skillButton.hidden=false;
+      skillButton.className='primary';
+      galleryButton.className='secondary';
+      generationNote.hidden=true;
+    })
+    .catch(()=>{ /* The local gallery remains available if the Skill service is unreachable. */ });
 }
 function paletteSnapshot(){
   return {
