@@ -157,7 +157,41 @@ function validate(output) {
   return output;
 }
 
+const globalModelKey=modelKey;
 async function generate(input) {
+  const visitor = input.api;
+  const endpoints = {
+    bailian: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+    openai: 'https://api.openai.com/v1/chat/completions',
+    ark: 'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
+    zhipu: 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
+  };
+  if(visitor && (!Object.hasOwn(endpoints,visitor.provider) || typeof visitor.key!=='string' || !visitor.key.trim() || visitor.key.length>512 || /[\r\n]/.test(visitor.key) || typeof visitor.model!=='string' || !/^[a-zA-Z0-9._/-]{1,160}$/.test(visitor.model))) throw Error('请检查自带 API 的服务商、模型和密钥。');
+  const modelKey = visitor ? visitor.key.trim() : globalModelKey;
+  const runConfiguredModel = visitor ? async(prompt,images,signal)=>{
+    const response=await fetch(endpoints[visitor.provider],{
+      method:'POST',redirect:'error',signal,
+      headers:{Authorization:'Bearer '+modelKey,'Content-Type':'application/json'},
+      body:JSON.stringify({
+        model:visitor.model,stream:false,
+        ...(visitor.provider==='openai'?{max_completion_tokens:8192}:{max_tokens:8192}),
+        ...(visitor.provider==='bailian'?{enable_thinking:false}:{}),
+        ...(visitor.provider==='ark'?{thinking:{type:'disabled'}}:{}),
+        response_format:{type:'json_object'},
+        messages:[{role:'user',content:[
+          {type:'text',text:prompt+'\nReturn only JSON matching this schema: '+JSON.stringify(schema)},
+          ...images.map(image=>({type:'image_url',image_url:{url:'data:image/png;base64,'+image}}))
+        ]}]
+      })
+    });
+    if(!response.ok)throw Error('你的模型服务返回 HTTP '+response.status+'，请检查密钥、余额和模型权限。');
+    const data=await response.json();
+    const choice=data.choices?.[0];
+    if(typeof choice?.message?.content!=='string'||choice.finish_reason==='length')throw new IncompleteModelOutput('模型未返回完整方案。');
+    try{return JSON.parse(choice.message.content.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i,'$1'));}
+    catch{throw new IncompleteModelOutput('模型返回的 JSON 无效。');}
+  }:runModel;
+
   if(typeof input?.name!=='string' || !input.name.trim() || input.name.length>80 || !Object.hasOwn(styleRules,input.mode)) throw Error('名称或风格无效。');
   const dir=await mkdtemp(join(tmpdir(),'icon-studio-skill-'));
   try {
@@ -280,7 +314,7 @@ async function generate(input) {
     if (modelKey) {
       const signal = AbortSignal.timeout(175000);
       const request = async (instructions) => {
-        const result = await runModel(instructions, images, signal);
+        const result = await runConfiguredModel(instructions, images, signal);
         try {
           return finish(validate(result));
         } catch (error) {
@@ -335,7 +369,6 @@ createServer(async (req,res)=>{
   if(pathname==='/api/kubai' && req.method==='OPTIONS') {res.writeHead(204).end();return;}
   if(pathname==='/api/kubai' && req.method==='POST') {
     if(!origin || !String(req.headers['content-type']).startsWith('application/json')) {respond(res,403,{error:'请从 Icon Studio 发起请求。'});return;}
-    if(hosted&&!modelKey){respond(res,503,{error:'Skill 服务等待配置模型 API 密钥，请先使用图库生成。'});return;}
     if(busy){respond(res,429,{error:'已有任务在生成，稍后再试。'});return;}
     busy=true;
     try {
@@ -347,6 +380,7 @@ createServer(async (req,res)=>{
         chunks.push(chunk);
       }
       const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if(hosted&&!modelKey&&!input.api){respond(res,503,{error:'请配置自己的模型 API。'});return;}
       if (hosted) {
         const today = new Date().toISOString().slice(0, 10);
         if (quotaDate !== today) {
