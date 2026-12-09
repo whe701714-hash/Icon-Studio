@@ -1158,7 +1158,7 @@ async function generateWithSkill() {
     const applied=settings();
     const request=await fetch(endpoint,{
       method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(endpoint.startsWith('https:') ? 245000 : 195000),
-      body:JSON.stringify({name,purpose,mode,style:applied,images,previous:skillHistory})
+      body:JSON.stringify({name,purpose,mode,style:applied,images,previous:skillHistory,...(el('visitor-api-enabled').checked?{api:{provider:el('visitor-provider').value,model:el('visitor-model').value.trim(),key:el('visitor-key').value.trim()}}:{})})
     });
     const data=await request.json();
     if(!request.ok) throw Error(data.error||'Skill 生成失败。');
@@ -1477,3 +1477,11 @@ el('download').onclick = () => {
 syncMode();
 syncColorControls();
 paletteLast=paletteSnapshot();
+
+el('visitor-api-enabled').onchange=()=>{
+  if(el('visitor-api-enabled').checked){
+    el('skill-generate').hidden=false;
+    el('skill-generate').className='primary';
+  }
+};
+el('visitor-key-clear').onclick=()=>{el('visitor-key').value='';};
