@@ -6,7 +6,7 @@
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
 <link rel="stylesheet" href="./studio.css?v=readable-type-16">
-<script type="module" src="./studio.js?v=gallery-ready1"></script>
+<script type="module" src="./studio.js?v=visitor-api1"></script>
 <script type="module">
 const byId = id => document.getElementById(id);
 const workspace = document.querySelector('.workbench');
@@ -384,6 +384,15 @@ new MutationObserver(()=>{
 <div class="pager" id="result-pager" hidden><button type="button" id="result-prev" aria-label="上一页">‹</button><span id="result-count"></span><button type="button" id="result-next" aria-label="下一页">›</button></div>
 </section>
 </div>
+<details class="visitor-api">
+<summary>使用自己的模型 API</summary>
+<p>配置会随生成请求发给本站 Skill 后端，再发送给所选模型服务。密钥仅保留在当前页面，刷新后需重新填写。模型需支持图片输入和 JSON 输出。</p>
+<label><input type="checkbox" id="visitor-api-enabled"> 使用我的 API</label>
+<label>服务商<select id="visitor-provider"><option value="bailian">阿里云百炼（北京）</option><option value="openai">OpenAI</option><option value="ark">火山方舟（北京）</option><option value="zhipu">智谱</option></select></label>
+<label>模型名称<input id="visitor-model" value="qwen3-vl-plus" maxlength="160"></label>
+<label>API 密钥<input id="visitor-key" type="password" autocomplete="off" maxlength="512"></label>
+<button type="button" class="secondary" id="visitor-key-clear">清空密钥</button>
+</details>
 <div class="generate-toolbar toolbar">
 <button class="primary" type="button" id="skill-generate" hidden>用 Kubai Skill 生成</button>
 <button class="secondary" id="generate" form="request" type="submit">从图库生成</button>
