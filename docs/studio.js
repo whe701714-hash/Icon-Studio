@@ -1158,7 +1158,7 @@ async function generateWithSkill() {
     const applied=settings();
     const request=await fetch(endpoint,{
       method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(endpoint.startsWith('https:') ? 245000 : 195000),
-      body:JSON.stringify({name,purpose,mode,style:applied,images,previous:skillHistory,...(el('visitor-api-enabled').checked?{api:{provider:el('visitor-provider').value,model:el('visitor-model').value.trim(),key:el('visitor-key').value.trim()}}:{})})
+      body:JSON.stringify({name,purpose,mode,style:applied,images,previous:skillHistory,...(el('visitor-api-enabled').checked?{api:{provider:el('visitor-provider').value,baseUrl:el('visitor-base-url').value.trim(),model:el('visitor-model').value.trim(),key:el('visitor-key').value.trim()}}:{})})
     });
     const data=await request.json();
     if(!request.ok) throw Error(data.error||'Skill 生成失败。');
@@ -1206,6 +1206,7 @@ function showChoices() {
   render();
 }
 
+let skillServiceAvailable=false;
 const skillEndpoint=resolveSkillEndpoint();
 const skillButton=el('skill-generate');
 const galleryButton=el('generate');
@@ -1219,7 +1220,8 @@ if(skillEndpoint){
   fetch(skillEndpoint,{cache:'no-store',signal:AbortSignal.timeout(8000)})
     .then(response=>response.ok?response.json():null)
     .then(status=>{
-      if(status?.available!==true)return;
+      skillServiceAvailable=status?.available===true;
+      if(!skillServiceAvailable)return;
       skillButton.hidden=false;
       skillButton.className='primary';
       galleryButton.className='secondary';
@@ -1485,3 +1487,19 @@ el('visitor-api-enabled').onchange=()=>{
   }
 };
 el('visitor-key-clear').onclick=()=>{el('visitor-key').value='';};
+
+el('visitor-provider').onchange=()=>{
+ const presets={
+ bailian:['https://dashscope.aliyuncs.com/compatible-mode/v1','qwen3-vl-plus'],
+ openai:['https://api.openai.com/v1','gpt-5.4-mini'],
+ ark:['https://ark.cn-beijing.volces.com/api/v3',''],
+ zhipu:['https://open.bigmodel.cn/api/paas/v4','glm-4.6v']
+ };
+ const [base,model]=presets[el('visitor-provider').value];
+ el('visitor-base-url').value=base;
+ el('visitor-model').value=model;
+};
+el('visitor-api-enabled').onchange=()=>{
+ const own=el('visitor-api-enabled').checked;
+ el('skill-generate').hidden=!own&&!skillServiceAvailable;
+};
