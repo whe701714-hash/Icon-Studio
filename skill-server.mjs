@@ -1,3 +1,4 @@
+import { lookup } from 'node:dns/promises';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { access, readFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -166,10 +167,18 @@ async function generate(input) {
     ark: 'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
     zhipu: 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
   };
-  if(visitor && (!Object.hasOwn(endpoints,visitor.provider) || typeof visitor.key!=='string' || !visitor.key.trim() || visitor.key.length>512 || /[\r\n]/.test(visitor.key) || typeof visitor.model!=='string' || !/^[a-zA-Z0-9._/-]{1,160}$/.test(visitor.model))) throw Error('请检查自带 API 的服务商、模型和密钥。');
+  let visitorEndpoint;
+  if(visitor){
+    if(typeof visitor.key!=='string'||!visitor.key.trim()||visitor.key.length>512||/[\r\n]/.test(visitor.key)||typeof visitor.model!=='string'||!/^[a-zA-Z0-9._/-]{1,160}$/.test(visitor.model))throw Error('请检查模型名称和密钥。');
+    const address=new URL(visitor.baseUrl||endpoints[visitor.provider]||'');
+    if(address.protocol!=='https:'||address.port&&address.port!=='443'||address.username||address.password||address.search||address.hash)throw Error('请输入无查询参数的 HTTPS API 地址。');
+    const addresses=await lookup(address.hostname,{all:true});
+    if(!addresses.length||addresses.some(({address:ip,family})=>family!==4||/^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2[0-9]|3[01])|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])|198\.(18|19)|22[4-9]|2[3-5][0-9])\./.test(ip)))throw Error('API 地址必须指向公网 IPv4 服务。');
+    visitorEndpoint=address.href.replace(/\/+$/,'').replace(/\/chat\/completions$/,'')+'/chat/completions';
+  }
   const modelKey = visitor ? visitor.key.trim() : globalModelKey;
   const runConfiguredModel = visitor ? async(prompt,images,signal)=>{
-    const response=await fetch(endpoints[visitor.provider],{
+    const response=await fetch(visitorEndpoint,{
       method:'POST',redirect:'error',signal,
       headers:{Authorization:'Bearer '+modelKey,'Content-Type':'application/json'},
       body:JSON.stringify({
