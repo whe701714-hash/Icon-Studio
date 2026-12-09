@@ -10,16 +10,23 @@ const skill = process.env.ICON_STUDIO_SKILL_DIR || join(homedir(), '.agents', 's
 const executable = process.env.ICON_STUDIO_CODEX || 'codex';
 const dashscopeKey = process.env.DASHSCOPE_API_KEY?.trim();
 const openaiKey = process.env.OPENAI_API_KEY?.trim();
-const modelKey = dashscopeKey || openaiKey;
-const useBailian = Boolean(dashscopeKey) || !openaiKey;
-const providerId = useBailian ? 'bailian' : 'openai';
-const provider = useBailian ? '阿里云百炼' : 'OpenAI';
-const modelId = useBailian
+const configuredProvider = process.env.ICON_STUDIO_API_PROVIDER?.trim();
+const providerId = configuredProvider || (dashscopeKey ? 'bailian' : openaiKey ? 'openai' : 'bailian');
+if (!['bailian','openai','custom'].includes(providerId)) throw Error('ICON_STUDIO_API_PROVIDER 须为 bailian、openai 或 custom。');
+const useBailian = providerId === 'bailian';
+const modelKey = providerId === 'custom' ? process.env.ICON_STUDIO_API_KEY?.trim() : useBailian ? dashscopeKey : openaiKey;
+const provider = useBailian ? '阿里云百炼' : providerId === 'openai' ? 'OpenAI' : '自定义模型服务';
+const modelId = process.env.ICON_STUDIO_MODEL?.trim() || (useBailian
   ? process.env.ICON_STUDIO_BAILIAN_MODEL?.trim() || 'qwen3-vl-plus'
-  : process.env.ICON_STUDIO_OPENAI_MODEL?.trim() || 'gpt-5.4-mini';
-const modelEndpoint = useBailian
-  ? 'https://ws-hkvtne9o8olz7uw4.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions'
-  : 'https://api.openai.com/v1/chat/completions';
+  : providerId === 'openai' ? process.env.ICON_STUDIO_OPENAI_MODEL?.trim() || 'gpt-5.4-mini' : '');
+const defaultBase = useBailian
+  ? 'https://ws-hkvtne9o8olz7uw4.cn-beijing.maas.aliyuncs.com/compatible-mode/v1'
+  : providerId === 'openai' ? 'https://api.openai.com/v1' : '';
+const baseUrl = process.env.ICON_STUDIO_API_BASE_URL?.trim() || defaultBase;
+if (providerId === 'custom' && (!baseUrl || !modelId)) throw Error('自定义模型须配置 ICON_STUDIO_API_BASE_URL 和 ICON_STUDIO_MODEL。');
+const endpointUrl = new URL(baseUrl);
+if (endpointUrl.protocol !== 'https:' || endpointUrl.username || endpointUrl.password || endpointUrl.search || endpointUrl.hash) throw Error('API 地址须为不含密钥、查询参数的 HTTPS 地址。');
+const modelEndpoint = baseUrl.replace(/\/+$/, '').replace(/\/chat\/completions$/, '') + '/chat/completions';
 const hosted = process.env.ICON_STUDIO_HOSTED === '1';
 const port = Number((hosted && process.env.PORT) || process.env.ICON_STUDIO_PORT || 4189);
 const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]);
@@ -98,7 +105,9 @@ async function runModel(prompt, images, signal) {
         stream: false,
         ...(useBailian
           ? { enable_thinking: false, max_tokens: 8192, response_format: { type: 'json_object' } }
-          : { store: false, max_completion_tokens: 8192, response_format: { type: 'json_schema', json_schema: { name: 'kubai_icons', strict: true, schema } } }),
+          : providerId === 'custom'
+            ? { max_tokens: 8192, response_format: { type: 'json_object' } }
+            : { store: false, max_completion_tokens: 8192, response_format: { type: 'json_schema', json_schema: { name: 'kubai_icons', strict: true, schema } } }),
         messages: [{ role: 'user', content: [
           { type: 'text', text: prompt + '\nReturn only a JSON object matching this schema:\n' + JSON.stringify(schema) },
           ...images.map(image => ({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + image } }))
