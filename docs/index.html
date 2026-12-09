@@ -6,7 +6,7 @@
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
 <link rel="stylesheet" href="./studio.css?v=requirements-typography">
-<script type="module" src="./studio.js?v=requirements-typography"></script>
+<script type="module" src="./studio.js?v=gallery-ready1"></script>
 <script type="module">
 const byId = id => document.getElementById(id);
 const workspace = document.querySelector('.workbench');
@@ -19,12 +19,6 @@ function showSection(section) {
   if (compact.matches && section === 'palette') { workspace.dataset.active = 'generation'; selectSettings('colors'); }
   if (compact.matches && section === 'generation') selectSettings('brief');
 
-document.addEventListener('reference-style-ready', () => {
-  selectSettings('brief');
-  if (compact.matches) showSection('generation');
-  byId('brief-status').textContent = '风格已识别，请填写新图标的名称和用途。';
-  byId('name').focus();
-});
   for (const button of sectionButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.section === section));
   }
@@ -292,8 +286,10 @@ new MutationObserver(() => {
   if (!key) { reviewedReference = undefined; return; }
   if (key === reviewedReference) return;
   reviewedReference = key;
-  if (compact.matches) showSection('palette');
-  else selectSettings('colors');
+  if (compact.matches) showSection('generation');
+  else selectSettings('brief');
+  byId('brief-status').textContent = '风格已识别，请填写新图标的名称和用途。';
+  byId('name').focus();
 }).observe(refs,{childList:true});
 const colorStatus=byId('color-action-status');
 let hideColorStatus;

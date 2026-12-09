@@ -773,7 +773,6 @@ async function upload(files) {
   if (files.length > room) failures.push('最多保留 12 张参考图。');
   const added=results.filter(x=>x.status==='fulfilled').map(x=>x.value);
   applyReferences([...references,...added],failures,added.at(-1) || activeReference);
-  if (added.length) document.dispatchEvent(new Event('reference-style-ready'));
 }
 
 function catalog(mode) {
@@ -1396,10 +1395,7 @@ el('samples').onclick = async () => {
     const data = await catalog('line');
     const samples = await Promise.all(['search','folder','bell'].map(key =>
       inspect(draw(data.find(icon => icon.name === key), 'line', {size:24, weight:2, padding:2, cap:'round', join:'round', primary:'#252642'}), key)));
-    if (version === requestVersion) {
-      applyReferences(samples);
-      document.dispatchEvent(new Event('reference-style-ready'));
-    }
+    if (version === requestVersion) applyReferences(samples);
   } catch (error) { if (version === requestVersion) el('analysis').textContent = error.message; }
 };
 const paletteInputs=['primary','accent','detail-color','use-accent','use-detail-color'];
