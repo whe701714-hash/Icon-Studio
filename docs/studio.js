@@ -1140,6 +1140,15 @@ async function referencePng(ref) {
 async function generateWithSkill() {
   const endpoint=resolveSkillEndpoint();
   if(!endpoint)return;
+  const remote=endpoint.startsWith('https:');
+  const api=remote && el('visitor-api-enabled').checked && {
+    provider:el('visitor-provider').value,baseUrl:el('visitor-base-url').value.trim(),
+    model:el('visitor-model').value.trim(),key:el('visitor-key').value.trim()
+  };
+  if(remote && (!api || !api.key || !api.model || !api.baseUrl)){
+    el('api-open').click();
+    return;
+  }
   const name=el('name').value.trim();
   if(!name || !el('request').reportValidity() || !style.reportValidity()) return;
   const button=el('skill-generate');
@@ -1158,7 +1167,7 @@ async function generateWithSkill() {
     const applied=settings();
     const request=await fetch(endpoint,{
       method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(endpoint.startsWith('https:') ? 245000 : 195000),
-      body:JSON.stringify({name,purpose,mode,style:applied,images,previous:skillHistory,...(el('visitor-api-enabled').checked?{api:{provider:el('visitor-provider').value,baseUrl:el('visitor-base-url').value.trim(),model:el('visitor-model').value.trim(),key:el('visitor-key').value.trim()}}:{})})
+      body:JSON.stringify({name,purpose,mode,style:applied,images,previous:skillHistory,...(api?{api}:{})})
     });
     const data=await request.json();
     if(!request.ok) throw Error(data.error||'Skill 生成失败。');
@@ -1206,29 +1215,21 @@ function showChoices() {
   render();
 }
 
-let skillServiceAvailable=false;
-const skillEndpoint=resolveSkillEndpoint();
 const skillButton=el('skill-generate');
 const galleryButton=el('generate');
 const generationNote=el('public-generation-note');
-skillButton.hidden=true;
-skillButton.onclick=generateWithSkill;
-galleryButton.className='primary';
-generationNote.hidden=false;
-
-if(skillEndpoint){
-  fetch(skillEndpoint,{cache:'no-store',signal:AbortSignal.timeout(8000)})
-    .then(response=>response.ok?response.json():null)
-    .then(status=>{
-      skillServiceAvailable=status?.available===true;
-      if(!skillServiceAvailable)return;
-      skillButton.hidden=false;
-      skillButton.className='primary';
-      galleryButton.className='secondary';
-      generationNote.hidden=true;
-    })
-    .catch(()=>{ /* The local gallery remains available if the Skill service is unreachable. */ });
+const localSkill=resolveSkillEndpoint()==='/api/kubai';
+function syncGeneration(){
+  const own=!localSkill && el('visitor-api-enabled').checked;
+  skillButton.hidden=!localSkill&&!own;
+  skillButton.className='primary';
+  galleryButton.className=skillButton.hidden?'primary':'secondary';
+  generationNote.hidden=!skillButton.hidden;
+  generationNote.textContent='接入自己的 API 即可使用 AI 生成。图库生成无需密钥。';
+  el('api-open').hidden=localSkill;
 }
+skillButton.onclick=generateWithSkill;
+syncGeneration();
 function paletteSnapshot(){
   return {
     primary:el('primary').value, auxiliary:el('accent').value,
@@ -1480,12 +1481,6 @@ syncMode();
 syncColorControls();
 paletteLast=paletteSnapshot();
 
-el('visitor-api-enabled').onchange=()=>{
-  if(el('visitor-api-enabled').checked){
-    el('skill-generate').hidden=false;
-    el('skill-generate').className='primary';
-  }
-};
 el('visitor-key-clear').onclick=()=>{el('visitor-key').value='';};
 
 el('visitor-provider').onchange=()=>{
@@ -1499,7 +1494,4 @@ el('visitor-provider').onchange=()=>{
  el('visitor-base-url').value=base;
  el('visitor-model').value=model;
 };
-el('visitor-api-enabled').onchange=()=>{
- const own=el('visitor-api-enabled').checked;
- el('skill-generate').hidden=!own&&!skillServiceAvailable;
-};
+el('visitor-api-enabled').onchange=syncGeneration;
