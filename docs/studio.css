@@ -146,7 +146,7 @@ dialog .roles { margin-top: 6px; }
   .generate-toolbar { padding-top: 5px; }
   .canvas-panel { gap: 6px; }
 }
-@media (max-width: 840px), (max-height: 570px) {
+@media (max-width: 840px), (max-height: 439px) {
   body { grid-template-rows: 48px auto minmax(0, 1fr) auto; }
   #preview img { max-height: 65px; }
   .compact-nav { display: flex; padding: 4px 8px; justify-content: center; gap: 4px; }
@@ -291,7 +291,7 @@ dialog {
 dialog[open] { opacity: 1; scale: 1; }
 @starting-style { dialog[open] { opacity: 0; scale: .97; } }
 dialog::backdrop { background: #25264242; }
-@media (max-width:840px), (max-height:570px) {
+@media (max-width:840px), (max-height:439px) {
   body { grid-template-rows: auto minmax(0,1fr) auto; }
   .topbar { grid-template-columns: minmax(0,1fr) auto; padding-block: 5px 8px; gap: 5px; }
   .panel-switcher { display: flex; grid-row: 2; grid-column: 1/-1; justify-content: center; gap: 8px; }
@@ -307,7 +307,7 @@ dialog::backdrop { background: #25264242; }
   *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; }
 }
 
-@media (571px <= height <= 680px) {
+@media (440px <= height <= 680px) {
   .generation-panel { gap: 5px; }
   .generation-panel .group { gap: 3px; }
   .generation-panel .palette-fields { gap: 4px; }
@@ -361,7 +361,7 @@ main { padding:clamp(16px,2.6vw,42px); }
 .generate-toolbar .primary { background:#7945ed; }
 .credits { font-size:12px;margin-bottom:8px; }
 .credits .top-actions { justify-content:space-between; margin-bottom:5px; }
-@media (max-width:840px), (max-height:570px) {
+@media (max-width:840px), (max-height:439px) {
   body { grid-template-rows:auto minmax(0,1fr); }
   main { padding:8px; }
   .workbench { grid-template-columns:minmax(0,1fr); }
@@ -412,7 +412,7 @@ main { padding:clamp(16px,2.6vw,42px); }
 .reference-panel.show-analysis > .shape-entry { display: none; }
 #reference-dialog { overflow: auto; min-height: 0; }
 #shape-dialog fieldset { display:grid; gap:9px; }
-@media (max-width:840px), (max-height:570px) {
+@media (max-width:840px), (max-height:439px) {
   .workbench[data-active="generation"] .generation-panel .palette-group:not([hidden]) { display: grid; }
   .generation-panel .editor-content { flex:1; }
 }
@@ -425,3 +425,15 @@ main { padding:clamp(16px,2.6vw,42px); }
 #style-swatches i { width:23px; height:20px; border-radius:5px; border:1px solid #25264220; }
 .swatch-strip { align-items:center; }
 .palette-instruction { color:var(--muted); font-size:12px; margin:0 0 2px; }
+
+@media (min-width:841px) and (min-height:440px) and (max-height:620px) {
+  main { padding:clamp(8px,2vh,12px) 1.6vw; }
+  .panel { padding:12px 15px; }
+  .reference-panel,.generation-panel,.generation-panel .editor-content { gap:6px; }
+  .reference-panel .brand b { width:33px;height:33px;border-radius:10px; }
+  .reference-panel .drop { padding:6px;gap:2px; }
+  .generation-panel #api-open { margin:0;height:36px; }
+  .generation-panel .generate-toolbar { gap:4px; }
+  .canvas-dock { margin:2px auto; }
+  :root { --type-body:14px;--type-heading:18px;--type-small:13px;--type-brand:21px; }
+}
