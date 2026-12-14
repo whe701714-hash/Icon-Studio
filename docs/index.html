@@ -384,16 +384,9 @@ new MutationObserver(()=>{
 <div class="pager" id="result-pager" hidden><button type="button" id="result-prev" aria-label="上一页">‹</button><span id="result-count"></span><button type="button" id="result-next" aria-label="下一页">›</button></div>
 </section>
 </div>
-<details class="visitor-api">
-<summary>模型 API 设置</summary>
-<p>配置会随生成请求发给本站 Skill 后端，再发送给所选模型服务。密钥仅保留在当前页面，刷新后需重新填写。模型需支持图片输入和 JSON 输出。</p>
-<label><input type="checkbox" id="visitor-api-enabled"> 使用自己的 API（默认使用本站 API）</label>
-<label>服务商预设<select id="visitor-provider"><option value="bailian">阿里云百炼（北京）</option><option value="openai">OpenAI</option><option value="ark">火山方舟（北京）</option><option value="zhipu">智谱</option></select></label>
-<label>API 地址<input id="visitor-base-url" type="url" placeholder="https://服务商域名/v1" autocomplete="off"></label>
-<label>模型名称<input id="visitor-model" value="qwen3-vl-plus" maxlength="160"></label>
-<label>API 密钥<input id="visitor-key" type="password" autocomplete="off" maxlength="512"></label>
-<button type="button" class="secondary" id="visitor-key-clear">清空密钥</button>
-</details>
+<button type="button" id="api-open" aria-haspopup="dialog">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg>
+模型 API <span id="api-state">本站默认</span><span aria-hidden="true">›</span></button>
 <div class="generate-toolbar toolbar">
 <button class="primary" type="button" id="skill-generate" hidden>用 Kubai Skill 生成</button>
 <button class="secondary" id="generate" form="request" type="submit">从图库生成</button>
@@ -409,5 +402,92 @@ new MutationObserver(()=>{
 </form>
 </main>
 
+<style>
+#api-open,#api-dialog button{cursor:pointer;font:500 14px/1.5 system-ui;border:0;border-radius:12px;background:#f2eefb;color:#423957;padding:0 14px;height:40px}
+#api-open{display:flex;align-items:center;gap:8px;width:100%;margin:8px 0;font-size:14px;padding:0 10px;white-space:nowrap}
+#api-open svg,#api-state{color:#7041dc}
+#api-state{margin-left:auto;font-size:13px;overflow:hidden;text-overflow:ellipsis}
+#api-dialog{box-sizing:border-box;margin:auto;width:min(440px,94vw);max-height:92dvh;padding:22px;border:none;border-radius:22px;background:#fffeff;color:#282641;box-shadow:0 22px 75px #24154638;overflow:auto}
+#api-dialog::backdrop{background:#21183c50;backdrop-filter:blur(5px)}
+#api-dialog header,#api-dialog footer,#api-dialog .api-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#api-dialog header{font-size:20px;font-weight:700;margin-bottom:16px}
+#api-dialog footer{justify-content:flex-end;margin-top:20px}
+#api-dialog button{font-size:14px}
+#api-dialog button:hover,#api-open:hover{filter:brightness(.96)}
+#api-dialog #api-apply{background:#7745f6;color:white;padding:0 24px}
+#api-dialog .api-row{background:#f4f0ff;border-radius:12px;padding:12px}
+#api-dialog label{font-size:14px;font-weight:600;display:block}
+#api-dialog #visitor-api-enabled{appearance:auto;width:18px;height:18px;margin:0;accent-color:#7745f6;cursor:pointer}
+#api-dialog #visitor-api-enabled:after,#api-dialog #visitor-api-enabled:before{display:none}
+#api-fields label{margin-top:12px}
+#api-fields input,#api-fields select{display:block;box-sizing:border-box;width:100%;height:40px;border:1px solid #e4dfef;background:#faf9fd;color:#27253f;border-radius:10px;padding:0 10px;margin-top:5px;font:400 14px system-ui}
+#api-dialog p{margin:12px 0 0;font:400 13px/1.65 system-ui;color:#66617c}
+#api-dialog #visitor-key-clear{float:right;background:none;color:#7041dc;height:20px;padding:0;font-size:13px;margin-top:12px}
+#api-dialog :focus-visible,#api-open:focus-visible{outline:2px solid #885aff;outline-offset:2px}
+#api-dialog [hidden]{display:none!important}
+</style>
+<dialog id="api-dialog" aria-labelledby="api-title">
+<header id="api-title">模型 API 设置<button type="button" id="api-close" aria-label="关闭">×</button></header>
+<label class="api-row">使用自己的 API<input type="checkbox" id="visitor-api-enabled"></label>
+<p id="api-default">当前使用本站默认服务，无需填写密钥。</p>
+<div id="api-fields" hidden>
+<label>服务商<select id="visitor-provider"><option value="bailian">阿里云百炼（北京）</option><option value="openai">OpenAI</option><option value="ark">火山方舟（北京）</option><option value="zhipu">智谱</option></select></label>
+<label>API 地址<input id="visitor-base-url" type="url" required pattern="https://.+" autocomplete="off" placeholder="https://…"></label>
+<label>模型名称<input id="visitor-model" required maxlength="160" placeholder="填写支持图片输入和 JSON 输出的模型"></label>
+<button type="button" id="visitor-key-clear">清空密钥</button>
+<label>API 密钥<input id="visitor-key" type="password" required autocomplete="off" maxlength="512" placeholder="粘贴服务商提供的密钥"></label>
+<p>模型需支持图片输入和 JSON 输出。生成时，本站 Skill 后端会将密钥转发至上述地址。请确认地址可信。刷新页面后需重新填写密钥。</p>
+</div>
+<footer><button type="button" id="api-cancel">取消</button><button type="button" id="api-apply">应用设置</button></footer>
+</dialog>
+<script>
+window.addEventListener('DOMContentLoaded',()=>{
+ const byId=id=>document.getElementById(id);
+ const dialog=byId('api-dialog'), own=byId('visitor-api-enabled'), provider=byId('visitor-provider');
+ const fields=['visitor-base-url','visitor-model','visitor-key'].map(byId);
+ const [url,model,key]=fields;
+ const skill=byId('skill-generate'),gallery=byId('generate');
+ let snapshot;
+ function display(){
+   byId('api-fields').hidden=!own.checked;
+   byId('api-default').hidden=own.checked;
+ }
+ function preset(){
+   provider.dispatchEvent(new Event('change'));
+   key.value='';
+ }
+ provider.addEventListener('change',()=>{key.value=''});
+ url.addEventListener('input',()=>{key.value=''});
+ const syncSkill=own.onchange;
+ own.onchange=display;
+ byId('api-open').onclick=()=>{
+   snapshot=[own.checked,provider.value,...fields.map(f=>f.value)];
+   if(!url.value)preset();
+   display();
+   dialog.showModal();
+ };
+ function cancel(){
+   [own.checked,provider.value,url.value,model.value,key.value]=snapshot;
+   snapshot=null;
+   dialog.close();
+ }
+ dialog.oncancel=e=>{e.preventDefault();cancel()};
+ byId('api-close').onclick=byId('api-cancel').onclick=cancel;
+ byId('api-apply').onclick=()=>{
+   if(own.checked){
+     for(const field of fields){
+       field.value=field.value.trim();
+       if(!field.reportValidity())return;
+     }
+   }else key.value='';
+   snapshot=null;
+   byId('api-state').textContent=own.checked?provider.selectedOptions[0].text.split('（')[0]:'本站默认';
+   if(syncSkill)syncSkill.call(own); else skill.hidden=!own.checked;
+   skill.className='primary';
+   gallery.className=skill.hidden?'primary':'secondary';
+   dialog.close();
+ };
+});
+</script>
 </body>
 </html>
