@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="分析参考图标的风格，生成可编辑的 SVG 图标。">
 <title>Icon Studio · 图标工作台</title>
-<link rel="stylesheet" href="./studio.css?v=color-review-flow">
+<link rel="stylesheet" href="./studio.css?v=wide-compact-1">
 <script type="module" src="./studio.js?v=sampled-color-copy"></script>
 <script type="module">
 const byId = id => document.getElementById(id);
 const workspace = document.querySelector('.workbench');
 const nav = byId('studio-navigation');
-const compact = matchMedia('(max-width: 840px), (max-height: 570px)');
+const compact = matchMedia('(max-width: 840px), (max-height: 439px)');
 const sectionButtons = [...nav.querySelectorAll('[data-section]')];
 
 function showSection(section) {
