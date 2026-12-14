@@ -113,7 +113,7 @@ async function inspect(markup, name) {
   const kind = stroked.length ? (fill ? 'hybrid':'line') : fill ? 'solid' : null;
   const linear = kind === 'line';
   const colors = (linear ? stroked : shapes).map(node => hex(value(node, linear ? 'stroke' : 'fill', '#000000'))).filter(Boolean);
-  const primary = most(colors);
+  const fallbackColor = most(colors);
   const paletteInfo=svgPalette(root,shapes);
   const img = image(markup, 128, name);
   await img.decode();
@@ -135,11 +135,15 @@ async function inspect(markup, name) {
   const pixelIsInk=(x,y)=>pixels[(y*128+x)*4+3]>=80;
   const bounds=right>=left?[{left,right:right+1,top,bottom:bottom+1}]:[];
   const raster=rasterPalette(bounds,pixels,128,pixelIsInk);
+  // Use visible paint area, not the number of paths. Keep hybrid outlines separate.
+  const outlineColor=kind==='hybrid' ? most(stroked.map(node=>hex(value(node,'stroke','none'))).filter(Boolean)) : null;
+  const surface=kind==='hybrid' ? raster.swatches.find(item=>colors.includes(item.color) && item.color!==outlineColor)?.color || most(colors) : null;
+  const primary=outlineColor || (kind==='solid' && !raster.lowConfidence && raster.swatches.find(item=>colors.includes(item.color))?.color) || fallbackColor;
   const structure=linear?lineColorRoles(bounds,pixels,128,pixelIsInk,raster):null;
   return {
     markup,name,size,linear,kind,primary:structure?.outline||primary,paletteInfo,
-    roles:structure?{innerStroke:structure.innerStroke,emphasis:[]}:singleIconAccent(raster),
-    accent: structure?.innerStroke || most(colors.filter(color => color !== primary)),
+    roles:structure?{innerStroke:structure.innerStroke,emphasis:[]}:surface?{...singleIconAccent(raster,surface),hybridFill:surface}:singleIconAccent(raster),
+    accent: surface || structure?.innerStroke || most(colors.filter(color => color !== primary)),
     complex: Boolean(root.querySelector('linearGradient,radialGradient,pattern,filter,image,style,use')) || new Set(colors).size > 2,
     padding: right < 0 ? null : Math.max(0, (128 - Math.max(right - left + 1, bottom - top + 1)) * size / 256),
     weight: most(stroked.map(node => Number.parseFloat(value(node, 'stroke-width', '1'))).filter(Number.isFinite)),
@@ -445,13 +449,16 @@ async function inspectBitmap(file, mime) {
     const kind=most(kinds)||'solid';
     const linear=kind==='line';
     const hueRanks=[...hues].sort((a,b)=>b[1].coverage-a[1].coverage||b[1].count-a[1].count);
-    const [sharedHue, shared]=hueRanks[0]||[];
+    const dominant=kind==='solid' && !paletteInfo.lowConfidence && paletteInfo.swatches[0];
+    const areaBody=dominant && {rgb:dominant.color.slice(1).match(/../g).map(n=>parseInt(n,16)),count:dominant.count};
+    const sharedHue=areaBody ? hueOf(areaBody.rgb) : hueRanks[0]?.[0];
+    const shared=hues.get(sharedHue);
     const tones=ranked.filter(item=>hueOf(item.rgb)===sharedHue);
     const darkOutline=kind!=='solid' && outlines/ink>.28;
-    const primary=(darkOutline&&ranked.find(item=>neutralDark(item.rgb)))||tones[0]||ranked[0];
+    const primary=areaBody||(darkOutline&&ranked.find(item=>neutralDark(item.rgb)))||tones[0]||ranked[0];
     const accent=darkOutline ? ranked.find(item=>hueOf(item.rgb)) :
       tones.find(item=>distance(item.rgb,primary.rgb)>60 && item.count>=Math.max(3,primary.count*.025));
-    const highlights=hueRanks.slice(1).filter(([,v])=>v.count>=ink*.006 || v.coverage>=Math.max(2,regions.length*.5));
+    const highlights=hueRanks.filter(([h])=>h!==sharedHue).filter(([,v])=>v.count>=ink*.006 || v.coverage>=Math.max(2,regions.length*.5));
     const color = item => item && '#' + item.rgb.map(n => n.toString(16).padStart(2,'0')).join('');
     const brightness = ({rgb}) => .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];
     const eligible = tones.filter(item=>item.count>=Math.max(4,primary.count*.05));
