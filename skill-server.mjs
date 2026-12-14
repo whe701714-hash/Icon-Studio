@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('./docs/', import.meta.url));
 const skill = process.env.ICON_STUDIO_SKILL_DIR || join(homedir(), '.agents', 'skills', 'kubai-icons');
 const executable = process.env.ICON_STUDIO_CODEX || 'codex';
 const port = Number(process.env.ICON_STUDIO_PORT || 4189);
-const origins = new Set(['https://whe701714-hash.github.io', 'http://127.0.0.1:' + port, 'http://localhost:' + port]);
+const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]);
 const mime = new Map([
   ['index.html','text/html; charset=utf-8'], ['studio.js','text/javascript; charset=utf-8'],
   ['studio.css','text/css; charset=utf-8'], ['line.json.gz','application/gzip'],
@@ -188,6 +188,7 @@ createServer(async (req,res)=>{
     res.setHeader('Access-Control-Allow-Headers','Content-Type');
     res.setHeader('Access-Control-Allow-Private-Network','true');
   }
+  if(pathname==='/api/kubai' && req.method==='GET'){respond(res,200,{available:true});return;}
   if(pathname==='/api/kubai' && req.method==='OPTIONS') {res.writeHead(204).end();return;}
   if(pathname==='/api/kubai' && req.method==='POST') {
     if(!origin || !String(req.headers['content-type']).startsWith('application/json')) {respond(res,403,{error:'请从 Icon Studio 发起请求。'});return;}
